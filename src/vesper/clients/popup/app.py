@@ -1,4 +1,43 @@
-"""Promoted PySide6 tray icon + listening/prompt/candidates popup (ADR 0002, Phase 2 Step 7)."""
+"""PySide6 tray icon and frameless listening/prompt/candidates overlay (ADR 0002).
+
+Layer:
+    Clients / Desktop UI. Hosts `Popup` (frameless, translucent,
+    `WindowDoesNotAcceptFocus` widget titled `"Vesper Popup"`) and
+    `VesperOverlayClient` (`QSystemTrayIcon` + `QWebSocket` client speaking
+    Vesper's local `/ws` protocol).
+
+Boundaries:
+    - Pure thin client; never imports daemon, audio, router, or handler
+      internals.
+    - Docs builds use static analysis only (`allow_inspection: false`) so
+      `PySide6` is never imported when building documentation.
+
+Feature flags:
+    - None (`--notify` CLI flag switches display to replaceable
+      `notify-send` notifications).
+
+Concurrency:
+    - Single Qt GUI event loop (`QApplication`); `QWebSocket` and `QTimer`
+      handle async I/O and reconnects (`RECONNECT_MS = 1500` ms) without
+      extra threads.
+
+Invariants:
+    - Window title `"Vesper Popup"` matches the KWin Window Rule documented
+      in ADR 0002 and `docs/setup.md`.
+    - `ANSWER_LINGER_MS = 4000` ms auto-hides completed answers.
+
+Failure modes:
+    - Missing token file or dropped WebSocket schedules a reconnect timer
+      and greys out the tray dot icon (`STATE_COLORS["disconnected"]`).
+
+Side effects:
+    - Renders Qt overlay and StatusNotifier tray icon, opens `/ws` to
+      `127.0.0.1:8765`, and tray menu actions can launch `vesper-tui` or
+      restart `vesperd.service`.
+
+References:
+    - ADR 0002 (Listening Popup Mechanism), Phase 2 Guide v2.0.6 (§7).
+"""
 
 import argparse
 import json
@@ -42,6 +81,7 @@ RECONNECT_MS = 1500
 
 
 def make_dot_icon(color_hex: str) -> QIcon:
+    """Render a 32x32 anti-aliased coloured status dot `QIcon` for the system tray."""
     pix = QPixmap(32, 32)
     pix.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pix)
@@ -57,6 +97,7 @@ class Popup(QWidget):
     """Frameless, non-focusing listening, thinking, candidates & confirmation overlay."""
 
     def __init__(self) -> None:
+        """Initialise the frameless, translucent, non-focus-stealing `"Vesper Popup"` widget."""
         super().__init__()
         self.setObjectName("vesper-popup")
         self.setWindowTitle("Vesper Popup")
@@ -133,6 +174,7 @@ class Popup(QWidget):
         accent: str = "#38bdf8",
         linger_ms: int | None = None,
     ) -> float:
+        """Show a status badge and caption text, returning render latency in milliseconds."""
         t0 = time.perf_counter()
         self._hide_timer.stop()
         self._clear_actions()
@@ -153,6 +195,7 @@ class Popup(QWidget):
         items: list[dict[str, Any]],
         on_pick: Callable[[int, str], None],
     ) -> None:
+        """Display up to 8 clickable numbered candidate buttons for disambiguation."""
         self._hide_timer.stop()
         self._clear_actions()
         self._apply_style(STATE_COLORS["AWAITING_REPLY"])
@@ -187,6 +230,7 @@ class Popup(QWidget):
         text: str,
         on_answer: Callable[[bool], None],
     ) -> None:
+        """Display a Yes / No confirmation overlay invoking `on_answer(bool)`."""
         self._hide_timer.stop()
         self._clear_actions()
         self._apply_style(STATE_COLORS["AWAITING_REPLY"])
@@ -230,6 +274,7 @@ class Popup(QWidget):
         on_ack: Callable[[], None],
         on_snooze: Callable[[int], None],
     ) -> None:
+        """Display a fired reminder with Acknowledge and Snooze 10m action buttons."""
         self._hide_timer.stop()
         self._clear_actions()
         self._apply_style(STATE_COLORS["THINKING"])
@@ -267,9 +312,11 @@ class Popup(QWidget):
         self.show()
 
     def clear_prompt(self) -> None:
+        """Remove any interactive buttons currently shown in the popup."""
         self._clear_actions()
 
     def hide_now(self) -> None:
+        """Hide the popup immediately unless an answer linger timer is active."""
         if not self._hide_timer.isActive():
             self._clear_actions()
             self.hide()
@@ -279,6 +326,7 @@ class VesperOverlayClient:
     """Connects QWebSocket to vesperd and drives both the tray icon and popup."""
 
     def __init__(self, app: QApplication, *, use_notify: bool = False) -> None:
+        """Initialise the tray icon, popup overlay, and reconnecting `QWebSocket` client."""
         self.app = app
         self.cfg = load_config()
         self.use_notify = use_notify
@@ -324,6 +372,7 @@ class VesperOverlayClient:
             )
 
     def connect(self) -> None:
+        """Read `api.token_file` and open `/ws` (appending `since=<last_seq>` if set)."""
         try:
             token = Path(self.cfg.api.token_file).read_text(encoding="utf-8").strip()
         except OSError:
@@ -552,6 +601,7 @@ class VesperOverlayClient:
 
 
 def main() -> int:
+    """Parse `--notify` and run the `QApplication` tray and popup event loop."""
     ap = argparse.ArgumentParser(description="Vesper Qt tray + listening popup")
     ap.add_argument(
         "--notify",

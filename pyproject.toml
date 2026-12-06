@@ -92,7 +92,6 @@ convention = "google"
 "scripts/**" = ["D"]
 "docs/gen_ref_pages.py" = ["D"]
 # Ratchet: remove each entry below as its layer is documented.
-"src/vesper/clients/**" = ["D"]
 "src/vesper/eval/**" = ["D"]
 
 [tool.interrogate]
@@ -101,7 +100,7 @@ ignore-magic = true
 ignore-private = true
 ignore-semiprivate = true
 ignore-nested-functions = true
-fail-under = 82
+fail-under = 86
 exclude = ["tests", "probes", "spikes", "scripts", "docs"]
 verbose = 0
 

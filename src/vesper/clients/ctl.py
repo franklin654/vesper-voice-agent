@@ -1,3 +1,42 @@
+"""`vesperctl` CLI for inspecting, driving, and provisioning `vesperd`.
+
+Layer:
+    Clients / CLI (`vesperctl` entrypoint). Provides subcommands for
+    streaming events (`tail`), sending utterances (`say`), push-to-talk
+    (`ptt`), health checks (`status`), systemd user-service management
+    (`start`/`stop`/`restart`/`logs`), preference management (`prefs`),
+    keyring secrets (`secret`), voiceprint management (`voiceprint`),
+    session/reminder commands, and machine setup (`setup`).
+
+Boundaries:
+    - Thin CLI client only; communicates with `vesperd` over loopback HTTP/WS
+      and delegates provisioning/secret/voiceprint helpers to `vesper.setup`,
+      `vesper.secrets`, and `vesper.audio.speaker`.
+
+Feature flags:
+    - None.
+
+Concurrency:
+    - Short-lived synchronous CLI process using `asyncio.run()` for WebSocket
+      commands.
+
+Invariants:
+    - Reads the `0600` session token from `api.token_file` for authenticated
+      `/ws` and `/prefs` calls.
+
+Failure modes:
+    - Unreachable daemon or missing token prints diagnostics to `stderr` and
+      returns non-zero exit status.
+
+Side effects:
+    - Connects to `127.0.0.1:8765`, invokes `systemctl --user` /
+      `journalctl --user`, mutates keyring secrets, or deletes local
+      voiceprint files.
+
+References:
+    - Design v2.0.6 (Thin clients), `docs/setup.md`, ADR 0005.
+"""
+
 import argparse
 import asyncio
 import getpass
@@ -58,6 +97,7 @@ def _cfg_token():
 
 
 async def tail(since: int | None, turn_id: str | None = None):
+    """Stream protocol events from `/ws` (optionally from `since` seq or filtered to `turn_id`)."""
     cfg, token = _cfg_token()
     url = f"ws://{cfg.api.host}:{cfg.api.port}/ws?token={token}" + (
         f"&since={since}" if since is not None else ""
@@ -83,6 +123,7 @@ async def tail(since: int | None, turn_id: str | None = None):
 
 
 async def say(text: str):
+    """Submit typed `text` via `submit_text` and print events until `answer` or `error`."""
     cfg, token = _cfg_token()
     async with websockets.connect(
         f"ws://{cfg.api.host}:{cfg.api.port}/ws?token={token}"
@@ -111,6 +152,7 @@ async def say(text: str):
 
 
 async def ptt(action: str | None = None):
+    """Send a `push_to_talk` command (`start`, `stop`, `toggle`, or interactive Enter-to-stop)."""
     cfg, token = _cfg_token()
     url = f"ws://{cfg.api.host}:{cfg.api.port}/ws?token={token}"
     async with websockets.connect(url) as ws:
@@ -150,6 +192,7 @@ async def ptt(action: str | None = None):
 
 
 def status() -> int:
+    """Query `GET /health` on the local API and print the JSON status."""
     cfg = load_config()
     url = f"http://{cfg.api.host}:{cfg.api.port}/health"
     try:
@@ -168,19 +211,23 @@ def _run_cmd(cmd: list[str]) -> int:
 
 
 def service_start() -> int:
+    """Start `vesperd.service` via `systemctl --user start`."""
     return _run_cmd(["systemctl", "--user", "start", DAEMON_UNIT])
 
 
 def service_stop(stop_all: bool = False) -> int:
+    """Stop `vesperd.service` (and `llama-server.service` when `stop_all=True`)."""
     units = [DAEMON_UNIT, LLM_UNIT] if stop_all else [DAEMON_UNIT]
     return _run_cmd(["systemctl", "--user", "stop", *units])
 
 
 def service_restart() -> int:
+    """Restart `vesperd.service` via `systemctl --user restart`."""
     return _run_cmd(["systemctl", "--user", "restart", DAEMON_UNIT])
 
 
 def service_logs(lines: int | None = None, follow: bool = True) -> int:
+    """Stream `vesperd.service` logs via `journalctl --user`."""
     cmd = ["journalctl", "--user", "-u", DAEMON_UNIT]
     if lines is not None:
         cmd.extend(["-n", str(lines)])
@@ -190,6 +237,7 @@ def service_logs(lines: int | None = None, follow: bool = True) -> int:
 
 
 def prefs_cmd(action: str, key: str | None = None, value: str | None = None) -> int:
+    """List, set, or delete stored preferences via `/prefs` on the local API."""
     try:
         cfg, token = _cfg_token()
     except OSError as exc:
@@ -242,6 +290,7 @@ def prefs_cmd(action: str, key: str | None = None, value: str | None = None) -> 
 
 
 async def send_ws_command(cmd_type: str, data: dict) -> None:
+    """Send a single versioned protocol command frame over `/ws` and close."""
     cfg, token = _cfg_token()
     async with websockets.connect(
         f"ws://{cfg.api.host}:{cfg.api.port}/ws?token={token}"
@@ -252,6 +301,7 @@ async def send_ws_command(cmd_type: str, data: dict) -> None:
 
 
 def secret_cmd(action: str, name: str) -> int:
+    """Set, check, or delete a credential in the `"vesper"` system keyring."""
     if action == "set":
         if sys.stdin.isatty():
             value = getpass.getpass(f"Enter secret for {name!r}: ")
@@ -285,6 +335,7 @@ def secret_cmd(action: str, name: str) -> int:
 
 
 def voiceprint_cmd(action: str) -> int:
+    """Inspect (`status`) or delete (`delete`) the local `0600` speaker voiceprint file."""
     cfg = load_config()
     vp_path = cfg.speaker.voiceprint_path
     if action == "delete":
@@ -305,6 +356,7 @@ def voiceprint_cmd(action: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse `vesperctl` CLI arguments and dispatch the selected subcommand."""
     ap = argparse.ArgumentParser(prog="vesperctl")
     sub = ap.add_subparsers(dest="cmd", required=True)
     t = sub.add_parser("tail")

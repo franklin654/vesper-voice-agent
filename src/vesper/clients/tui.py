@@ -1,3 +1,35 @@
+"""Textual terminal UI client (`vesper-tui`) over Vesper's local `/ws` protocol.
+
+Layer:
+    Clients / TUI (`vesper-tui` entrypoint). Displays live daemon state,
+    transcripts, route decisions, tool calls, interactive prompts, reminders,
+    and answers, with keyboard bindings for Push-to-Talk (`F2`) and cancel
+    (`Escape`).
+
+Boundaries:
+    - Thin WebSocket protocol client only; never imports daemon internals.
+
+Feature flags:
+    - None.
+
+Concurrency:
+    - Runs Textual's `asyncio` app loop with an exclusive background
+      `_connect()` worker that reconnects every `1.5` s on daemon restart.
+
+Invariants:
+    - Re-reads `api.token_file` and appends `since=<last_seq>` on every
+      reconnect.
+
+Failure modes:
+    - Disconnections update the `#state` banner and retry automatically.
+
+Side effects:
+    - Connects to `ws://127.0.0.1:<port>/ws` and renders terminal UI.
+
+References:
+    - Design v2.0.6 (Thin clients).
+"""
+
 import asyncio
 import json
 from pathlib import Path
@@ -22,6 +54,7 @@ class VesperTui(App):
     ]
 
     def __init__(self, cfg: Config | None = None, *, connect_on_mount: bool = True):
+        """Initialise the TUI app (`connect_on_mount=False` for headless widget tests)."""
         super().__init__()
         self.cfg = cfg or load_config()
         self.connect_on_mount = connect_on_mount
@@ -31,6 +64,7 @@ class VesperTui(App):
         self._warned_protocol = False
 
     def compose(self) -> ComposeResult:
+        """Build the header, state bar, scrollable event log, input box, and footer."""
         yield Header()
         yield Static("state: connecting...", id="state")
         yield RichLog(id="log", wrap=True, markup=False)
@@ -38,6 +72,7 @@ class VesperTui(App):
         yield Footer()
 
     async def on_mount(self) -> None:
+        """Start the background WebSocket reconnect worker if `connect_on_mount` is `True`."""
         if self.connect_on_mount:
             self.run_worker(self._connect(), exclusive=True)
 
@@ -130,6 +165,7 @@ class VesperTui(App):
             )
 
     async def on_input_submitted(self, event: Input.Submitted) -> None:
+        """Send non-empty user input to `vesperd` via `submit_text`."""
         text = event.value.strip()
         event.input.value = ""
         if text:
@@ -137,13 +173,16 @@ class VesperTui(App):
             await self._send_command("submit_text", {"text": text})
 
     async def action_ptt(self) -> None:
+        """Toggle push-to-talk (`F2` keybinding)."""
         await self._send_command("push_to_talk", {"action": "toggle"})
 
     async def action_cancel_turn(self) -> None:
+        """Cancel the active turn (`Escape` keybinding)."""
         await self._send_command("cancel_turn", {})
 
 
 def main() -> None:
+    """Launch the `vesper-tui` Textual application."""
     VesperTui().run()
 
 
