@@ -1,4 +1,48 @@
-"""Desktop-neutral window management handlers and live window slot resolver (Phase 2 Guide §6)."""
+"""Desktop-neutral window management handlers and live `window` slot resolver.
+
+Layer:
+    Handlers / Windows. Registers the live `window` slot resolver for the
+    router and 10 window handlers (`windows.list`, `window.focus`,
+    `window.minimize`, `window.maximize`, `window.fullscreen`,
+    `window.restore`, `window.tile`, `window.move_to_desktop`,
+    `window.restore_state`, `window.close`) backed by `backends.windows`.
+
+Boundaries:
+    - Desktop-neutral: delegates all compositor operations to the
+      `WindowManager` protocol in `vesper.backends.base` (except tile-side
+      normalisation).
+    - Model-facing `args_model` classes and `Handler.description` strings are
+      guarded by `tests/test_tool_descriptions_snapshot.py`.
+    - Never invoke handlers directly; execute through `Dispatcher.call()`.
+
+Feature flags:
+    - Gated by `features.windows` and `needs=("windows",)`.
+
+Concurrency:
+    - Async handlers on the daemon's `asyncio` event loop.
+
+Invariants:
+    - `windows.list` marks `untrusted_output=True` (window titles are
+      untrusted text), so a subsequent non-safe call in the same turn requires
+      confirmation.
+    - `window.minimize`, `maximize`, `fullscreen`, `restore`, `tile`, and
+      `move_to_desktop` are `risk="reversible"` and snapshot prior state and
+      geometry into `Inverse("window.restore_state", ...)`.
+    - `window.close` is `risk="destructive"` (always confirms via
+      `Dispatcher`).
+    - `window.restore_state` is `agent_visible=False` (internal undo helper).
+
+Failure modes:
+    - `WindowNotFoundError` returns `Result.error_("That window is gone")`.
+    - Invalid tile side or desktop index returns `Result.error_(...)`.
+
+Side effects:
+    - Mutates live desktop windows via `backends.windows` (KWin D-Bus on KDE).
+
+References:
+    - Design v2.0.6 (Window management), Phase 2 Guide v2.0.6 (§6), ADR 0003
+      (Follow-up Note).
+"""
 
 import contextlib
 import re

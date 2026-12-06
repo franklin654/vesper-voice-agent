@@ -1,4 +1,38 @@
-"""Screenshot handler (Phase 2 Guide §5.3)."""
+"""Screenshot capture (`screenshot.take`) and undo-remove (`screenshot.undo_remove`) handlers.
+
+Layer:
+    Handlers / System. Captures full-screen or active-window PNG screenshots
+    into `~/Pictures/Screenshots` via `backends.screenshot` and immediately
+    indexes them in `EntityStore.files`.
+
+Boundaries:
+    - Model-facing `ScreenshotArgs`, `UndoScreenshotArgs`, and handler
+      docstrings are guarded by `tests/test_tool_descriptions_snapshot.py`.
+    - `screenshot.undo_remove` sets `agent_visible=False`.
+    - Never invoke directly; execute through `Dispatcher.call()`.
+
+Feature flags:
+    - Gated by `features.system_handlers` and `needs=("screenshot",)`.
+
+Concurrency:
+    - Async handlers on the daemon's `asyncio` event loop.
+
+Invariants:
+    - Destination paths are validated with `resolve_allowed()` before writing
+      or unlinking.
+    - `screenshot.take` is `risk="reversible"` and returns
+      `Inverse("screenshot.undo_remove", {"file_id": ent.id})`.
+
+Failure modes:
+    - Denied paths or missing files return `Result.error_(...)`.
+
+Side effects:
+    - Writes/deletes PNG files under `~/Pictures/Screenshots` and updates
+      `EntityStore.files`.
+
+References:
+    - Phase 2 Guide v2.0.6 (§5.3).
+"""
 
 from pathlib import Path
 from typing import Literal
@@ -14,19 +48,21 @@ from ..registry import Handler, Registry
 from ..result import Inverse, Result
 
 
-class ScreenshotArgs(BaseModel):
+class ScreenshotArgs(BaseModel):  # noqa: D101  # model-facing: see docs/docstring-conventions.md
     mode: Literal["full", "active"] = Field(
         default="full", description="Capture full screen or active window."
     )
 
 
-class UndoScreenshotArgs(BaseModel):
+class UndoScreenshotArgs(BaseModel):  # noqa: D101  # model-facing: see docs/docstring-conventions.md
     file_id: str
 
 
 def register_screenshot_handlers(
     registry: Registry, backends: Backends, store: EntityStore, cfg: Config
 ) -> None:
+    """Register `screenshot.take` and internal `screenshot.undo_remove` on `registry`."""
+
     async def screenshot_take(
         ctx: HandlerContext, mode: Literal["full", "active"] = "full"
     ) -> Result:

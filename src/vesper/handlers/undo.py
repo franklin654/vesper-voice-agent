@@ -1,3 +1,37 @@
+"""Session-scoped undo stack persisted in `vesper.db`.
+
+Layer:
+    Handlers / Undo. Stores `Inverse` payloads returned by reversible
+    handlers and replays the latest un-undone inverse for a session back
+    through `Dispatcher.call(..., record_undo=False)`.
+
+Boundaries:
+    - Never calls a handler's `run` directly; inverse playback always goes
+      through `Dispatcher.call()` so audit and safety checks still apply.
+
+Feature flags:
+    - None; always wired into `Dispatcher`.
+
+Concurrency:
+    - Async SQLite operations on the daemon's `asyncio` event loop.
+
+Invariants:
+    - Each `undo_log` row is undone at most once (`undone_utc IS NULL`), and
+      `undone_utc` is stamped only when the inverse call succeeds (`result.ok`).
+
+Failure modes:
+    - Returns `Result.error_("Nothing to undo.")` when no un-undone entry
+      exists for `session_id`. SQLite write errors during `push()` are caught
+      by `Dispatcher` and degrade DB health cleanly.
+
+Side effects:
+    - Reads/writes the `undo_log` table in `vesper.db`; `last()` executes the
+      inverse handler via `Dispatcher`.
+
+References:
+    - Design v2.0.6 (Undo), Phase 2 Guide v2.0.6 (§1, §7).
+"""
+
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -18,10 +52,12 @@ class UndoLog:
     """Stores reversible action inverses in vesper.db and replays them via Dispatcher."""
 
     def __init__(self, db: Db, clock: Callable[[], datetime] | None = None):
+        """Initialise the undo log backed by `db` and an optional UTC `clock`."""
         self.db = db
         self.clock = clock
 
     async def push(self, turn: Any, handler_id: str, inverse: Inverse) -> int:
+        """Persist `inverse` for `handler_id` in `turn.session_id` and return its row ID."""
         payload = json.dumps(
             {"handler_id": inverse.handler_id, "args": inverse.args},
             default=str,
@@ -74,6 +110,7 @@ class UndoLog:
         return result
 
     async def rows(self, session_id: str | None = None) -> list[dict[str, Any]]:
+        """Return `undo_log` rows (all sessions or a single `session_id`), newest first."""
         if session_id is None:
             sql = "SELECT * FROM undo_log ORDER BY id DESC"
             params: tuple[Any, ...] = ()

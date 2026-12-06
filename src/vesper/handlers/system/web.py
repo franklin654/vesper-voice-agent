@@ -1,4 +1,39 @@
-"""Web URL, search, and site-alias handlers with strict URL safety (Phase 2 Guide §5.3)."""
+"""Web URL, search, and site-alias handlers with strict URL safety validation.
+
+Layer:
+    Handlers / System. Registers `web.open_url` (router-only), `web.search`,
+    and `web.open_site` (configured aliases or browser bookmarks), opening
+    validated URLs via `backends.apps`.
+
+Boundaries:
+    - `web.open_url` sets `agent_visible=False` so the LLM can never craft
+      arbitrary raw URLs.
+    - Model-facing `OpenUrlArgs`, `WebSearchArgs`, `OpenSiteArgs`, and
+      handler docstrings are guarded by
+      `tests/test_tool_descriptions_snapshot.py`.
+    - Never invoke directly; execute through `Dispatcher.call()`.
+
+Feature flags:
+    - Gated by `features.system_handlers` and `needs=("apps",)`.
+
+Concurrency:
+    - Async handlers on the daemon's `asyncio` event loop.
+
+Invariants:
+    - `validate_safe_url()` permits only `http`/`https` public hostnames,
+      rejecting `localhost`, `*.local`, `*.internal`, raw IPv4/IPv6 literals,
+      and non-HTTP schemes.
+    - All three handlers are `risk="safe"`, `read_only=False`.
+
+Failure modes:
+    - Unsafe URLs or unknown site aliases return `Result.error_(...)`.
+
+Side effects:
+    - Launches the default web browser via `backends.apps.open_url`.
+
+References:
+    - Design v2.0.6 (URL safety), Phase 2 Guide v2.0.6 (§5.3).
+"""
 
 import ipaddress
 import re
@@ -50,21 +85,23 @@ def validate_safe_url(raw: str) -> str:
     return url
 
 
-class OpenUrlArgs(BaseModel):
+class OpenUrlArgs(BaseModel):  # noqa: D101  # model-facing: see docs/docstring-conventions.md
     url: str
 
 
-class WebSearchArgs(BaseModel):
+class WebSearchArgs(BaseModel):  # noqa: D101  # model-facing: see docs/docstring-conventions.md
     query: str = Field(description="Search query text.")
 
 
-class OpenSiteArgs(BaseModel):
+class OpenSiteArgs(BaseModel):  # noqa: D101  # model-facing: see docs/docstring-conventions.md
     name: str = Field(description="Configured site alias or bookmark name.")
 
 
 def register_web_handlers(
     registry: Registry, backends: Backends, store: EntityStore, cfg: Config
 ) -> None:
+    """Register `web.open_url`, `web.search`, and `web.open_site` on `registry`."""
+
     async def web_open_url(ctx: HandlerContext, url: str) -> Result:
         """Open a validated public http(s) URL in the default browser (router-only)."""
         assert backends.apps is not None

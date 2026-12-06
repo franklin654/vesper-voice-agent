@@ -1,4 +1,33 @@
-"""System stats handler using psutil (Phase 2 Guide §5.3)."""
+"""Local machine telemetry handler (`system.stats`) backed by `psutil`.
+
+Layer:
+    Handlers / System. Reports CPU, memory, root-disk, battery, and uptime
+    statistics in speakable form.
+
+Boundaries:
+    - Model-facing `SystemStatsArgs` and `system_stats` docstrings are
+      guarded by `tests/test_tool_descriptions_snapshot.py`.
+    - Never invoke directly; execute through `Dispatcher.call()`.
+
+Feature flags:
+    - Gated by `features.system_handlers` (requires no desktop backend).
+
+Concurrency:
+    - Runs blocking `psutil` sampling (notably `cpu_percent(interval=0.1)`)
+      off the event loop via `asyncio.to_thread(_read_stats, kind)`.
+
+Invariants:
+    - `system.stats` is `risk="safe"`, `read_only=True`.
+
+Failure modes:
+    - Missing battery sensor returns `"No battery detected."` cleanly.
+
+Side effects:
+    - Read-only `/proc` and `/sys` queries via `psutil`.
+
+References:
+    - Phase 2 Guide v2.0.6 (§5.3).
+"""
 
 import asyncio
 import time
@@ -12,7 +41,7 @@ from ..registry import Handler, Registry
 from ..result import Result
 
 
-class SystemStatsArgs(BaseModel):
+class SystemStatsArgs(BaseModel):  # noqa: D101  # model-facing: see docs/docstring-conventions.md
     kind: Literal["cpu", "memory", "disk", "battery", "uptime"] = Field(
         description="Which system metric to report."
     )
@@ -67,6 +96,8 @@ def _read_stats(kind: str) -> tuple[str, dict]:
 
 
 def register_stats_handlers(registry: Registry) -> None:
+    """Register `system.stats` on `registry`."""
+
     async def system_stats(
         ctx: HandlerContext,
         kind: Literal["cpu", "memory", "disk", "battery", "uptime"],

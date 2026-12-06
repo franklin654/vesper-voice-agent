@@ -1,4 +1,37 @@
-"""Brightness and session screen-lock handlers (Phase 2 Guide §5.3)."""
+"""Screen brightness (`brightness.*`) and screen-lock (`lock.screen`) handlers.
+
+Layer:
+    Handlers / System. Controls display brightness via `backends.brightness`
+    and locks the desktop session via `backends.power`.
+
+Boundaries:
+    - Model-facing `BrightnessSetArgs`, `BrightnessStepArgs`, and handler
+      docstrings are guarded by `tests/test_tool_descriptions_snapshot.py`.
+    - `lock.screen` sets `agent_visible=False` (router/command only).
+    - Never invoke directly; execute through `Dispatcher.call()`.
+
+Feature flags:
+    - Gated by `features.system_handlers` and `needs=("brightness",)` /
+      `("power",)`.
+
+Concurrency:
+    - Async handlers on the daemon's `asyncio` event loop.
+
+Invariants:
+    - Brightness is clamped to `[1, 100]` percent (never `0` so the screen
+      cannot be blacked out completely) and returns `Inverse("brightness.set",
+      {"level": prev})`.
+    - All handlers here are `risk="safe"`, `read_only=False`.
+
+Failure modes:
+    - Backend errors are caught by `Dispatcher.call()`.
+
+Side effects:
+    - Calls PowerDevil brightness or loginctl/KDE screen-lock APIs.
+
+References:
+    - Phase 2 Guide v2.0.6 (§5.3).
+"""
 
 from pydantic import BaseModel, Field
 
@@ -8,17 +41,19 @@ from ..registry import Handler, Registry
 from ..result import Inverse, Result
 
 
-class BrightnessSetArgs(BaseModel):
+class BrightnessSetArgs(BaseModel):  # noqa: D101  # model-facing: see docs/docstring-conventions.md
     level: int = Field(description="Target screen brightness percentage (1 to 100).")
 
 
-class BrightnessStepArgs(BaseModel):
+class BrightnessStepArgs(BaseModel):  # noqa: D101  # model-facing: see docs/docstring-conventions.md
     step: int = Field(
         default=10, ge=1, le=50, description="Brightness step percentage."
     )
 
 
 def register_power_handlers(registry: Registry, backends: Backends) -> None:
+    """Register `brightness.{set,up,down}` and `lock.screen` on `registry`."""
+
     async def brightness_set(ctx: HandlerContext, level: int) -> Result:
         """Set screen brightness to a percentage."""
         assert backends.brightness is not None

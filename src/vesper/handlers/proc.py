@@ -1,4 +1,40 @@
-"""Safe async subprocess runner and detached GUI launcher (Phase 2 Guide §5.2)."""
+"""Safe async subprocess runner and detached GUI launcher.
+
+Layer:
+    Handlers / Subprocess Utility. Used by desktop backends and file/system
+    handlers whenever an external CLI tool or GUI application must be invoked.
+
+Boundaries:
+    - Never uses `shell=True`; always spawns via `asyncio.create_subprocess_exec`
+      with an explicit argument list.
+
+Feature flags:
+    - None.
+
+Concurrency:
+    - Async-only on the daemon's `asyncio` event loop. Every child runs in its
+      own process group (`start_new_session=True`) so timeouts or task
+      cancellations kill the entire process group with `SIGKILL`.
+
+Invariants:
+    - `run_cmd` enforces `timeout` (seconds, default `5.0`) and never leaves
+      orphan child processes behind on timeout or cancellation.
+    - `launch_detached` prefers `systemd-run --user --collect --quiet` so GUI
+      apps survive `vesperd` restarts, falling back to `start_new_session=True`
+      when `systemd-run` is unavailable.
+
+Failure modes:
+    - `run_cmd` raises `TimeoutError` on expiry or `FileNotFoundError` if the
+      executable does not exist.
+    - `launch_detached` raises `ValueError` on empty `argv` or `RuntimeError`
+      if a custom test `runner` returns a non-zero exit code.
+
+Side effects:
+    - Spawns OS subprocesses and transient systemd user units (`app-vesper-*`).
+
+References:
+    - Phase 2 Guide v2.0.6 (§5.2).
+"""
 
 import asyncio
 import contextlib

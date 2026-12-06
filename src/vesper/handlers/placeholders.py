@@ -1,8 +1,36 @@
-"""Phase 2 placeholder handlers for capabilities landing in Steps 5–8.
+"""Phase 2 placeholder handlers for capabilities replaced in Steps 5–8.
 
-`time.now` moved to `vesper.handlers.system.time` in Step 3.
-Keep `add`, `search_files`, and `set_reminder` model tool names unchanged so
-Phase 1 eval cases keep passing until real handlers replace them.
+Layer:
+    Handlers / Placeholders. Registers `math.add` (`add`) and, when their
+    corresponding real feature flags are disabled, placeholder implementations
+    of `files.search_placeholder` (`search_files`) and
+    `reminder.create_placeholder` (`set_reminder`) so Phase 1 eval cases keep
+    passing.
+
+Boundaries:
+    - `AddArgs`, `SearchFilesArgs`, `SetReminderArgs`, and the nested handler
+      functions (`add`, `search_files`, `set_reminder`) are **model-facing**
+      and guarded by `tests/test_tool_descriptions_snapshot.py`; do not edit
+      their docstrings or field descriptions.
+
+Feature flags:
+    - `skip_search_files` mirrors `features.files`; `skip_set_reminder`
+      mirrors `features.scheduler`.
+
+Concurrency:
+    - Async handlers on the daemon's `asyncio` event loop.
+
+Invariants:
+    - Preserves Phase 1 model tool names (`add`, `search_files`, `set_reminder`).
+
+Failure modes:
+    - `set_reminder` returns `Result.error_(...)` if `when` is not valid ISO 8601.
+
+Side effects:
+    - None (optionally appends to an in-memory `effects` list in evals).
+
+References:
+    - Phase 2 Guide v2.0.6 (§1, §3).
 """
 
 from datetime import datetime
@@ -14,16 +42,16 @@ from .registry import Handler, Registry
 from .result import Result
 
 
-class AddArgs(BaseModel):
+class AddArgs(BaseModel):  # noqa: D101  # model-facing: see docs/docstring-conventions.md
     a: int
     b: int
 
 
-class SearchFilesArgs(BaseModel):
+class SearchFilesArgs(BaseModel):  # noqa: D101  # model-facing: see docs/docstring-conventions.md
     query: str = Field(description="File name or search query.")
 
 
-class SetReminderArgs(BaseModel):
+class SetReminderArgs(BaseModel):  # noqa: D101  # model-facing: see docs/docstring-conventions.md
     when: str = Field(
         description=(
             "ISO 8601 date and time, for example 2026-11-29T09:00+05:30, "
@@ -54,7 +82,7 @@ def register_placeholders(
 
     async def set_reminder(ctx: HandlerContext, when: str, text: str) -> Result:
         """Set a reminder. `when` is an ISO 8601 date and time, for example 2026-11-29T09:00+05:30,
-        worked out from the date line at the top of the user's message. If the user gave no time, ask."""
+        worked out from the date line at the top of the user's message. If the user gave no time, ask."""  # noqa: D205, D209  # model-facing: see docs/docstring-conventions.md
         try:
             at = datetime.fromisoformat(when.strip())
         except ValueError:

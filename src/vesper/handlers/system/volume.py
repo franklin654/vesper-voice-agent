@@ -1,4 +1,36 @@
-"""Volume control handlers (Phase 2 Guide §5.3)."""
+"""Audio output volume and mute handlers (`volume.*`).
+
+Layer:
+    Handlers / System. Controls system output volume and mute state through
+    `backends.audio`, respecting `volume.max_percent`.
+
+Boundaries:
+    - Model-facing `VolumeSetArgs`, `VolumeStepArgs`, and handler docstrings
+      are guarded by `tests/test_tool_descriptions_snapshot.py`.
+    - Never invoke directly; execute through `Dispatcher.call()`.
+
+Feature flags:
+    - Gated by `features.system_handlers` and `needs=("audio",)`.
+
+Concurrency:
+    - Async handlers on the daemon's `asyncio` event loop.
+
+Invariants:
+    - Volume targets are clamped to `[0, max_percent]` (from `volume.max_percent`,
+      default `100`).
+    - All volume/mute handlers are `risk="safe"`, `read_only=False`, and
+      return an `Inverse` (`volume.set`, `volume.unmute`, or `volume.mute`)
+      so accidental volume changes are undoable.
+
+Failure modes:
+    - Backend audio CLI failures are caught by `Dispatcher.call()`.
+
+Side effects:
+    - Mutates PipeWire / PulseAudio default sink volume via `backends.audio`.
+
+References:
+    - Phase 2 Guide v2.0.6 (§5.3).
+"""
 
 from pydantic import BaseModel, Field
 
@@ -8,17 +40,19 @@ from ..registry import Handler, Registry
 from ..result import Inverse, Result
 
 
-class VolumeSetArgs(BaseModel):
+class VolumeSetArgs(BaseModel):  # noqa: D101  # model-facing: see docs/docstring-conventions.md
     level: int = Field(description="Target volume percentage (0 to 100).")
 
 
-class VolumeStepArgs(BaseModel):
+class VolumeStepArgs(BaseModel):  # noqa: D101  # model-facing: see docs/docstring-conventions.md
     step: int = Field(default=5, ge=1, le=50, description="Volume step percentage.")
 
 
 def register_volume_handlers(
     registry: Registry, backends: Backends, *, max_percent: int = 100
 ) -> None:
+    """Register `volume.{set,up,down,mute,unmute}` capped at `max_percent`."""
+
     async def volume_set(ctx: HandlerContext, level: int) -> Result:
         """Set system output volume to a percentage."""
         audio = backends.audio

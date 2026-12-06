@@ -1,3 +1,48 @@
+"""Single handler registry shared by the deterministic router and the LLM agent.
+
+Layer:
+    Handlers / Registry. Defines `Handler` metadata and `Registry`, which
+    validates risk/profile/argument invariants at registration time and maps
+    between canonical handler IDs (`"volume.up"`) and LLM tool names
+    (`"volume_up"`).
+
+Boundaries:
+    - Registration and lookup only; never executes handlers (all execution
+      must go through `Dispatcher.call()`).
+    - Reads `inspect.getdoc(fn)` as `Handler.description` (model-facing).
+
+Feature flags:
+    - None directly; feature flags control which `register_*` helpers populate
+      the registry at daemon start-up.
+
+Concurrency:
+    - Populated synchronously at daemon start-up before turns begin; read-only
+      lookups thereafter on the `asyncio` event loop.
+
+Invariants:
+    - `risk` must be in `VALID_RISKS` (`safe`, `reversible`, `destructive`,
+      `privileged`).
+    - `read_only=True` requires `risk == "safe"` (`read_only` != `safe`).
+    - Handler IDs and model tool names (`[a-zA-Z0-9_-]{1,64}`) are unique.
+    - Agent-visible handlers (`agent_visible=True`) may not accept raw path,
+      command, URL, or address argument names or `PathLike` annotations; they
+      must accept entity IDs instead or set `agent_visible=False`.
+    - `apply_backend()` replaces any handler with missing `needs` adapters
+      with a friendly error stub and sets `agent_visible = False`.
+
+Failure modes:
+    - Registration invariant violations raise `ValueError` at start-up
+      (fail-fast).
+
+Side effects:
+    - `apply_backend()` emits `capability_missing` warning logs for missing
+      desktop adapters.
+
+References:
+    - Design v2.0.6 (Single tool-call path & Risk classes), Phase 2 Guide
+      v2.0.6 (§1, §5).
+"""
+
 import inspect
 import logging
 import os
@@ -98,6 +143,39 @@ def _extract_handler_args(h: "Handler") -> list[tuple[str, Any]]:
 
 @dataclass
 class Handler:
+    """Metadata and callable contract for a single registered tool handler.
+
+    Never invoke `Handler.run` directly; always execute through
+    `Dispatcher.call()` so profile, risk, confirmation, timeout, undo, and
+    audit policies are enforced.
+
+    Attributes:
+        id: Canonical dotted identifier (e.g. `"volume.up"`).
+        risk: One of `"safe"`, `"reversible"`, `"destructive"`, `"privileged"`.
+        run: Async callable `run(ctx, **args) -> Result`.
+        description: Model-facing tool description (from `inspect.getdoc(run)`).
+        args_model: Optional Pydantic model validating arguments and exporting
+            the LLM JSON schema.
+        source: Origin of the handler (`"python"`; `"mcp"` reserved for Phase 3+).
+        profiles: Allowed execution profiles (e.g. `("core",)`, `"background"`).
+        read_only: `True` only when the handler changes nothing; distinct from
+            `risk == "safe"`.
+        untrusted_output: When `True`, sets `turn.saw_untrusted = True` after
+            running so subsequent non-safe calls require confirmation.
+        server: Reserved for future MCP server name.
+        tool_name: Reserved for future MCP tool name.
+        undo: Optional legacy undo callable; reversible handlers return an
+            `Inverse` inside `Result.inverse`.
+        timeout_s: Per-call timeout in seconds (default `5.0`, paused while a
+            human prompt is open).
+        agent_visible: Whether `tools_for_profile()` exposes this handler to
+            the LLM.
+        model_name: Explicit LLM tool name; defaults to `id.replace(".", "_")`.
+        describe: Optional sync/async callable `(args) -> str` producing the
+            confirmation prompt text.
+        needs: Required desktop adapter names checked by `apply_backend()`.
+    """
+
     id: str  # "volume.up"; MCP later: "mcp.<server>.<tool>"
     risk: str  # safe | reversible | destructive | privileged
     run: Callable[..., Awaitable[Result]]  # run(ctx, **args)
@@ -118,17 +196,43 @@ class Handler:
 
 
 class Registry:
-    """Single source of truth for all handlers shared by the router and the agent."""
+    """Single source of truth for all handlers shared by the router and the agent.
+
+    Implementer contract for registered handlers:
+        - Accept `ctx: HandlerContext` as the first argument and return a
+          `Result` with a short, speakable `summary`.
+        - Reversible actions (`risk="reversible"`) should populate
+          `Result.inverse` so `Dispatcher` records an `UndoLog` entry.
+        - Agent-visible handlers must use entity IDs rather than raw paths,
+          commands, or URLs (enforced by `register()`).
+
+    Example:
+        ```python
+        registry = Registry()
+
+        @registry.handler("time.now", risk="safe", read_only=True)
+        async def time_now(ctx: HandlerContext) -> Result:
+            return Result(ok=True, summary=ctx.now().strftime("%H:%M"))
+        ```
+    """
 
     def __init__(self) -> None:
+        """Initialise an empty handler registry."""
         self._by_id: dict[str, Handler] = {}
         self._by_model_name: dict[str, Handler] = {}
 
     @staticmethod
     def model_name(h: Handler) -> str:
+        """Return the LLM-facing tool name for `h` (`h.model_name` or dotted ID with `_`)."""
         return h.model_name or h.id.replace(".", "_")
 
     def register(self, h: Handler) -> Handler:
+        """Validate invariants and register `h` by ID and model tool name.
+
+        Raises:
+            ValueError: If `risk`, `read_only`, uniqueness, model name format,
+                or agent-visible argument safety checks fail.
+        """
         if h.risk not in VALID_RISKS:
             raise ValueError(f"invalid risk {h.risk!r} for handler {h.id!r}")
         if h.read_only and h.risk != "safe":
@@ -185,18 +289,23 @@ class Registry:
         return wrap
 
     def get(self, tool_id: str) -> Handler | None:
+        """Look up a handler by canonical `tool_id`, or `None` if unregistered."""
         return self._by_id.get(tool_id)
 
     def by_model_name(self, name: str) -> Handler | None:
+        """Look up a handler by its LLM-facing `name`, or `None` if absent."""
         return self._by_model_name.get(name)
 
     def all(self) -> list[Handler]:
+        """Return all registered handlers in insertion order."""
         return list(self._by_id.values())
 
     def for_profile(self, profile: str) -> list[Handler]:
+        """Return all handlers permitted in `profile`."""
         return [h for h in self._by_id.values() if profile in h.profiles]
 
     def agent_tools_for_profile(self, profile: str) -> list[Handler]:
+        """Return all `agent_visible` handlers permitted in `profile`."""
         return [
             h for h in self._by_id.values() if profile in h.profiles and h.agent_visible
         ]

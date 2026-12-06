@@ -1,4 +1,32 @@
-"""Wi-Fi and Bluetooth radio toggle handlers (Phase 2 Guide §5.3)."""
+"""Wi-Fi and Bluetooth radio toggle handlers (`net.wifi_*`, `net.bluetooth_*`).
+
+Layer:
+    Handlers / System. Toggles wireless radios via `backends.network`.
+
+Boundaries:
+    - Model-facing handler docstrings are guarded by
+      `tests/test_tool_descriptions_snapshot.py`; do not edit them.
+    - Never invoke directly; execute through `Dispatcher.call()`.
+
+Feature flags:
+    - Gated by `features.system_handlers` and `needs=("network",)`.
+
+Concurrency:
+    - Async handlers on the daemon's `asyncio` event loop.
+
+Invariants:
+    - All four handlers are `risk="reversible"`, `read_only=False`, and
+      return the opposite toggle as `Result.inverse`.
+
+Failure modes:
+    - Backend CLI failures are caught by `Dispatcher.call()`.
+
+Side effects:
+    - Enables/disables Wi-Fi (`nmcli`) or Bluetooth (`rfkill`) radios.
+
+References:
+    - Phase 2 Guide v2.0.6 (§5.3).
+"""
 
 from ...backends.base import Backends
 from ..ctx import HandlerContext
@@ -7,6 +35,8 @@ from ..result import Inverse, Result
 
 
 def register_net_handlers(registry: Registry, backends: Backends) -> None:
+    """Register `net.wifi_{on,off}` and `net.bluetooth_{on,off}` on `registry`."""
+
     async def wifi_on(ctx: HandlerContext) -> Result:
         """Turn Wi-Fi on."""
         assert backends.network is not None

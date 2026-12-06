@@ -1,4 +1,39 @@
-"""Session lifecycle handlers (Phase 2 Step 2)."""
+"""Session lifecycle and command-mode handlers (`session.new`, `session.command_*`).
+
+Layer:
+    Handlers / Session. Registers router- and command-only handlers for
+    rolling over the conversation session (`session.new`) and starting or
+    ending a wake-word-free command session (`session.command_start`,
+    `session.command_end`).
+
+Boundaries:
+    - All handlers registered here set `agent_visible=False` so the LLM
+      cannot unilaterally reset sessions or toggle listening modes.
+    - Must not be called directly; invoked through `Dispatcher.call()`.
+
+Feature flags:
+    - `session.new` is always registered; `session.command_start` and
+      `session.command_end` are registered when `features.command_session` is
+      enabled and callbacks are wired by the daemon.
+
+Concurrency:
+    - Async handlers on the daemon's `asyncio` event loop.
+
+Invariants:
+    - `session.new` clears `WorkingSet` via `on_new` when provided.
+    - All three handlers are `risk="safe"`, `read_only=False`.
+
+Failure modes:
+    - `session.command_start` returns `Result.error_(...)` if command mode is
+      disabled or rejected by the session controller.
+
+Side effects:
+    - Rotates `SessionIds`, clears in-memory `WorkingSet`, and transitions
+      `SessionController` between `IDLE` and `COMMAND_SESSION`.
+
+References:
+    - Phase 2 Guide v2.0.6 (§2, §11).
+"""
 
 from collections.abc import Callable
 

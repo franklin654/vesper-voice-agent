@@ -1,4 +1,39 @@
-"""Restricted AST arithmetic calculator (Phase 2 Guide §5.4)."""
+"""Restricted AST arithmetic calculator (`calc.eval`) and unit converter (`units.convert`).
+
+Layer:
+    Handlers / System (built-in). Evaluates spoken or symbolic arithmetic via
+    an explicit AST node allowlist (never `eval()`) and converts physical
+    units lazily via `pint.UnitRegistry`.
+
+Boundaries:
+    - Model-facing `CalcArgs`, `UnitConvertArgs`, `calc_eval`, and
+      `units_convert` docstrings are guarded by
+      `tests/test_tool_descriptions_snapshot.py`; do not edit them.
+    - Never invoke handlers directly; execute through `Dispatcher.call()`.
+
+Feature flags:
+    - None; always registered.
+
+Concurrency:
+    - Pure CPU / lazy-init helpers on the daemon's `asyncio` event loop.
+
+Invariants:
+    - `calc()` rejects expressions longer than 200 characters, powers with
+      `|b| > 100` or `|a| > 1e6`, and any AST node outside the allowlist.
+    - Both `calc.eval` (`calc`) and `units.convert` are `risk="safe"`,
+      `read_only=True`.
+
+Failure modes:
+    - Syntax, domain, division-by-zero, or incompatible-unit errors return
+      `Result.error_(...)`.
+
+Side effects:
+    - Lazily instantiates a module-level `pint.UnitRegistry` on first unit
+      conversion.
+
+References:
+    - Phase 2 Guide v2.0.6 (§5.4).
+"""
 
 import ast
 import math
@@ -89,6 +124,7 @@ def calc(expr: str) -> float | int:
 
 
 def format_number(val: float) -> str:
+    """Format a numeric result without trailing `.0` for integers (6 sig figs for floats)."""
     if isinstance(val, float) and val.is_integer():
         return str(int(val))
     if isinstance(val, float):
@@ -96,13 +132,13 @@ def format_number(val: float) -> str:
     return str(val)
 
 
-class CalcArgs(BaseModel):
+class CalcArgs(BaseModel):  # noqa: D101  # model-facing: see docs/docstring-conventions.md
     expression: str = Field(
         description="Arithmetic expression such as '17*23' or 'sqrt(16)+2**3'."
     )
 
 
-class UnitConvertArgs(BaseModel):
+class UnitConvertArgs(BaseModel):  # noqa: D101  # model-facing: see docs/docstring-conventions.md
     value: float = Field(description="Numeric value to convert.")
     from_unit: str = Field(description="Source unit, e.g. 'km', 'miles', 'celsius'.")
     to_unit: str = Field(description="Target unit, e.g. 'miles', 'km', 'fahrenheit'.")
@@ -121,6 +157,7 @@ def _get_ureg() -> Any:
 
 
 def convert_units(value: float, from_unit: str, to_unit: str) -> tuple[float, str]:
+    """Convert `value` from `from_unit` to `to_unit` using `pint`, returning `(magnitude, unit_str)`."""
     ureg = _get_ureg()
     qty = ureg.Quantity(value, from_unit.strip())
     converted = qty.to(to_unit.strip())
@@ -128,6 +165,8 @@ def convert_units(value: float, from_unit: str, to_unit: str) -> tuple[float, st
 
 
 def register_calc_handlers(registry: Registry) -> None:
+    """Register `calc.eval` (`calc`) and `units.convert` on `registry`."""
+
     async def calc_eval(ctx: HandlerContext, expression: str) -> Result:
         """Evaluate a basic arithmetic expression safely."""
         try:

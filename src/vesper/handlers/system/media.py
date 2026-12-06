@@ -1,4 +1,36 @@
-"""Media playback and local media file handlers (Phase 2 Guide §5.3)."""
+"""Media playback (`media.*`) and local media file (`media.play_file`) handlers.
+
+Layer:
+    Handlers / System. Controls MPRIS playback via `backends.media` and plays
+    indexed local music/video files via `backends.apps`.
+
+Boundaries:
+    - Model-facing `PlayFileArgs` and handler docstrings are guarded by
+      `tests/test_tool_descriptions_snapshot.py`; do not edit them.
+    - Never invoke directly; execute through `Dispatcher.call()`.
+
+Feature flags:
+    - Gated by `features.system_handlers` and `needs=("media",)` / `("apps",)`.
+
+Concurrency:
+    - Async handlers on the daemon's `asyncio` event loop.
+
+Invariants:
+    - `media.play_file` re-validates the resolved path against
+      `allowed_roots + music_dirs + video_dirs` via `resolve_allowed()` before
+      playback.
+    - All media handlers are `risk="safe"`, `read_only=False`.
+
+Failure modes:
+    - Missing or denied media paths return `Result.error_(...)`.
+
+Side effects:
+    - Sends MPRIS D-Bus playback commands, launches a local media player, and
+      updates `recent_uses`.
+
+References:
+    - Phase 2 Guide v2.0.6 (§5.3).
+"""
 
 from pydantic import BaseModel, Field
 
@@ -11,7 +43,7 @@ from ..registry import Handler, Registry
 from ..result import Result
 
 
-class PlayFileArgs(BaseModel):
+class PlayFileArgs(BaseModel):  # noqa: D101  # model-facing: see docs/docstring-conventions.md
     file_id: str = Field(
         description="Entity ID (`track:...` or video `file:...`) from search results."
     )
@@ -20,6 +52,8 @@ class PlayFileArgs(BaseModel):
 def register_media_handlers(
     registry: Registry, backends: Backends, store: EntityStore, cfg: Config
 ) -> None:
+    """Register `media.{pause,play,play_pause,next,previous,stop,play_file}` on `registry`."""
+
     async def media_pause(ctx: HandlerContext) -> Result:
         """Pause the currently playing media."""
         assert backends.media is not None

@@ -1,3 +1,47 @@
+"""Unified mid-turn interactive prompt controller (`confirm`, `select`, `ask`).
+
+Layer:
+    Core / Prompts (used by `Dispatcher`, `HandlerContext`, `vesper.api`, and
+    `CompositeBackend`). Manages one active `PendingPrompt` at a time,
+    emitting the matching protocol event, transitioning `StateMachine` to
+    `State.AWAITING_REPLY`, accepting either spoken replies or structured
+    client commands, and restoring `State.THINKING` on close.
+
+Boundaries:
+    - Vocabulary phrases live in `intents/prompts.yaml` (data); do not
+      hard-code spoken confirmation words here.
+    - Never executes handlers directly.
+
+Feature flags:
+    - None; always active.
+
+Concurrency:
+    - Async-only on the daemon's single `asyncio` event loop. When
+      `listen_reply` is provided, spawns a child voice-listening task that
+      races against structured client commands and `expires_s` timeout, and
+      is always cancelled in `finally`.
+
+Invariants:
+    - At most one prompt may be open at a time (nested `open()` raises
+      `RuntimeError`).
+    - Pauses the caller's `asyncio.Timeout` (`timeout_cm`) while waiting for
+      the human and reschedules the remaining budget in `finally`.
+    - Timeout or unrecognised speech (after one retry) resolves to `None`,
+      which always means `"no"` / cancel — never `"yes"`.
+    - Always emits `EventType.PROMPT_CLOSED` in `finally`.
+
+Failure modes:
+    - Turn cancellation raises `PromptAborted` inside the awaiting handler.
+    - Missing `intents/prompts.yaml` raises `FileNotFoundError` at init.
+
+Side effects:
+    - Emits `CONFIRM_REQUEST`, `CANDIDATES`, `ASK_USER`, and `PROMPT_CLOSED`
+      events and mutates `StateMachine`.
+
+References:
+    - Design v2.0.6 (Confirmations & Disambiguation), Phase 2 Guide v2.0.6 (§1).
+"""
+
 import asyncio
 import contextlib
 import re
@@ -36,6 +80,13 @@ def _clean_phrase(text: str) -> str:
 
 
 def load_prompt_vocab(path: Path | None = None) -> dict[str, Any]:
+    """Load spoken confirm/select vocabulary YAML (default `intents/prompts.yaml`).
+
+    Guards against YAML 1.1 parsing bare `yes:` / `no:` keys as booleans.
+
+    Raises:
+        FileNotFoundError: If the vocabulary file does not exist.
+    """
     target = path or DEFAULT_VOCAB_PATH
     if not target.exists():
         raise FileNotFoundError(f"Missing prompt vocabulary file: {target}")
@@ -52,6 +103,8 @@ def load_prompt_vocab(path: Path | None = None) -> dict[str, Any]:
 
 @dataclass
 class PendingPrompt:
+    """In-flight interactive prompt awaiting a human reply (`expires_s` in seconds)."""
+
     id: str
     kind: str  # "confirm" | "select" | "ask"
     turn_id: str
@@ -74,6 +127,7 @@ class Prompts:
         vocab_path: Path | None = None,
         listen_reply: Callable[[str], Awaitable[str | None]] | None = None,
     ):
+        """Initialise the prompt controller with `EventBus`, `StateMachine`, and vocabulary."""
         self.bus = bus
         self.state = state
         self._vocab = load_prompt_vocab(vocab_path)
@@ -82,9 +136,11 @@ class Prompts:
 
     @property
     def active(self) -> PendingPrompt | None:
+        """Return the currently open `PendingPrompt`, or `None`."""
         return self._active
 
     def has_pending(self, turn_id: str | None = None) -> bool:
+        """Return `True` if an unresolved prompt is open (optionally matching `turn_id`)."""
         if self._active is None or self._active.future.done():
             return False
         return turn_id is None or self._active.turn_id == turn_id
@@ -329,6 +385,7 @@ class Prompts:
         return False
 
     def cancel_turn(self, turn_id: str | None = None) -> None:
+        """Abort the active prompt (matching `turn_id` if given) with `PromptAborted`."""
         prompt = self._active
         if prompt is None or prompt.future.done():
             return

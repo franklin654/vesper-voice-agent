@@ -1,4 +1,51 @@
-"""Desktop-neutral file handlers, folder resolver, partial cleanup, and undo handler (Phase 2 Guide §7)."""
+"""Desktop-neutral file handlers, folder resolver, partial-copy cleanup, and `undo.last`.
+
+Layer:
+    Handlers / Files. Registers file search, open, reveal, copy, move, rename,
+    trash, batch trash (`files.trash_many`), folder resolution, internal undo
+    helpers (`files.trash_path`, `files.move_path`, `files.restore_trash`),
+    and the session-level `undo.last` handler.
+
+Boundaries:
+    - All agent-visible file handlers accept opaque entity IDs (`file:*`,
+      `dir:*`) from `EntityStore`, never raw filesystem paths.
+    - Every path resolved from an entity ID is re-validated via
+      `resolve_allowed()` at the moment of use (guards against symlink swaps).
+    - Model-facing `args_model` classes and `Handler.description` strings are
+      guarded by `tests/test_tool_descriptions_snapshot.py`.
+    - Never invoke handlers directly; execute through `Dispatcher.call()`.
+
+Feature flags:
+    - Gated by `features.files` (replaces `files.search_placeholder`).
+
+Concurrency:
+    - Async handlers on the daemon's `asyncio` event loop; blocking copies run
+      in `asyncio.to_thread(_perform_copy_sync, ...)`.
+    - `cleanup_partial_files()` runs synchronously once at daemon start-up.
+
+Invariants:
+    - Refuses to open executables or launchers (`EXECUTABLE_EXTS` or `+x` bit).
+    - Directory copies enforce `MAX_COPY_FILES = 5000` and `MAX_COPY_BYTES = 2 GiB`,
+      write to `.vesper-partial-*` first, and atomically rename on completion.
+    - `files.trash_many` caps batch size at `MAX_TRASH_MANY = 20` and is
+      `risk="destructive"` (always confirms).
+    - Copy, move, rename, and single trash are `risk="reversible"`, return an
+      `Inverse`, and immediately update `EntityStore` (`upsert_path` /
+      `remove_path`) so follow-up turns are never stale (ADR 0003).
+    - Internal path-based undo helpers (`files.trash_path`, `files.move_path`,
+      `files.restore_trash`) set `agent_visible=False`.
+
+Failure modes:
+    - Missing files or `PathDenied` violations return `Result.error_(...)`.
+    - Partial copy files are cleaned up on exception and on next start-up.
+
+Side effects:
+    - Filesystem copies, renames, moves, XDG Trash writes/restores, detached
+      `xdg-open` launches, and `EntityStore` / `WorkingSet` updates.
+
+References:
+    - Design v2.0.6 (Files & Safety), Phase 2 Guide v2.0.6 (§7), ADR 0003.
+"""
 
 import asyncio
 import contextlib

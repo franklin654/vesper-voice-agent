@@ -1,4 +1,44 @@
-"""Reminder and timer handlers backed by Prefs, timeparse, JobStore, and JobRunner (Phase 2 Guide §8)."""
+"""Reminder and countdown timer handlers backed by `Prefs`, `timeparse`, `JobStore`, and `JobRunner`.
+
+Layer:
+    Handlers / Scheduler. Registers `reminder.create` (model name
+    `set_reminder`), `timer.set`, `reminder.list`, `reminder.cancel`,
+    `reminder.ack`, and `reminder.snooze`.
+
+Boundaries:
+    - Model-facing `args_model` classes and `Handler.description` strings are
+      guarded by `tests/test_tool_descriptions_snapshot.py`; do not edit them.
+    - Never invoke handlers directly; execute through `Dispatcher.call()`.
+
+Feature flags:
+    - Gated by `features.scheduler` (replaces `reminder.create_placeholder`).
+
+Concurrency:
+    - Async handlers on the daemon's `asyncio` event loop; every mutating
+      operation calls `runner.wake()` so `JobRunner` recomputes its next sleep.
+
+Invariants:
+    - `reminder.create` parses the user's raw time phrase via `parse_when()`,
+      asks and saves missing `time_word.*` preferences via `ctx.ask()`, and
+      always confirms the readback via `ctx.confirm(..., risk="reversible")`
+      before creating the job.
+    - `reminder.create` and `timer.set` return `Inverse("reminder.cancel", ...)`
+      so newly created reminders and timers are undoable.
+    - `reminder.list` is `risk="safe"`, `read_only=True`; `reminder.ack` is
+      `risk="safe"`, `read_only=False`; create/timer/cancel/snooze are
+      `risk="reversible"`.
+
+Failure modes:
+    - Unparseable times, declined confirmations, or inactive job IDs return
+      `Result.error_(...)`.
+
+Side effects:
+    - Persists jobs and `time_word.*` preferences in `vesper.db` and wakes
+      `JobRunner`.
+
+References:
+    - Design v2.0.6 (Scheduler), Phase 2 Guide v2.0.6 (§8).
+"""
 
 import hashlib
 import json

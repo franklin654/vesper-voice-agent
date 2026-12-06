@@ -92,8 +92,6 @@ convention = "google"
 "scripts/**" = ["D"]
 "docs/gen_ref_pages.py" = ["D"]
 # Ratchet: remove each entry below as its layer is documented.
-"src/vesper/handlers/**" = ["D"]
-"src/vesper/prompts.py" = ["D"]
 "src/vesper/router/**" = ["D"]
 "src/vesper/backends/**" = ["D"]
 "src/vesper/index/**" = ["D"]

@@ -1,4 +1,36 @@
-"""System control and built-in handlers (Phase 2 Steps 3 & 5)."""
+"""System control and built-in handlers (time, calc, volume, media, apps, web, power, net, shot, clip, stats).
+
+Layer:
+    Handlers / System. Aggregates registration for always-on built-ins
+    (`register_time_handlers`, `register_calc_handlers`) and desktop-backed
+    system handlers (`register_system_handlers`).
+
+Boundaries:
+    - Registration glue only; delegates all desktop operations to
+      `vesper.backends.base.Backends`.
+
+Feature flags:
+    - `time` and `calc` are always registered; `register_system_handlers()` is
+      gated by `features.system_handlers`.
+
+Concurrency:
+    - Registration runs synchronously at daemon start-up; registered handlers
+      are async on the daemon's `asyncio` event loop.
+
+Invariants:
+    - Handlers requiring desktop adapters declare `needs=(...)` so
+      `Registry.apply_backend()` disables unsupported ones cleanly on
+      non-KDE desktops.
+
+Failure modes:
+    - Duplicate registration raises `ValueError` in `Registry.register()`.
+
+Side effects:
+    - Mutates the passed `Registry` only.
+
+References:
+    - Phase 2 Guide v2.0.6 (§3, §5).
+"""
 
 from ...backends.base import Backends
 from ...config import Config

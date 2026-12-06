@@ -1,3 +1,35 @@
+"""SQLite audit log for side-effecting and refused handler invocations.
+
+Layer:
+    Handlers / Persistence. Called by `Dispatcher` after every handler call
+    or policy refusal to record UTC timestamp, turn/session IDs, tool, risk,
+    serialised arguments, outcome, and refusal reason in `vesper.db`.
+
+Boundaries:
+    - Persistence only; never enforces policy itself.
+
+Feature flags:
+    - None; always active.
+
+Concurrency:
+    - Async SQLite writes via `Db.conn` on the daemon's `asyncio` event loop.
+
+Invariants:
+    - Unrefused calls that are both `risk == "safe"` and `read_only=True` are
+      skipped to avoid noisy read-only audit rows; all other calls and all
+      refusals are recorded.
+
+Failure modes:
+    - SQLite errors propagate to `Dispatcher._write_audit()`, which logs and
+      emits `EventType.HEALTH(component="db", status="degraded")`.
+
+Side effects:
+    - Inserts rows into the `audit` table of `vesper.db`.
+
+References:
+    - Design v2.0.6 (Audit log), Phase 2 Guide v2.0.6 (§1).
+"""
+
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -18,6 +50,7 @@ class AuditLog:
     """Records side-effecting handler calls and refusals in vesper.db."""
 
     def __init__(self, db: Db, clock: Callable[[], datetime] | None = None):
+        """Initialise the audit log backed by `db` and an optional UTC `clock`."""
         self.db = db
         self.clock = clock
 
@@ -58,6 +91,7 @@ class AuditLog:
         return True
 
     async def recent(self, limit: int = 50) -> list[dict[str, Any]]:
+        """Return up to `limit` most recent audit rows, newest first."""
         async with self.db.conn.execute(
             "SELECT * FROM audit ORDER BY id DESC LIMIT ?", (limit,)
         ) as cur:
