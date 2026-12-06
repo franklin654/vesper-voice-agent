@@ -1,3 +1,32 @@
+"""CLI entrypoint for `python -m vesper.eval run --suite <tag> --backend <name>`.
+
+Layer:
+    Eval / CLI. Parses suite and backend flags, loads `cases/*.yaml`, runs
+    `run_suite()`, prints per-case failures and category summaries, and exits
+    non-zero on any failure or error.
+
+Boundaries:
+    - CLI runner only; never imported by `vesperd`.
+
+Feature flags:
+    - None.
+
+Concurrency:
+    - Drives `run_suite()` via `asyncio.run()`.
+
+Invariants:
+    - Exits `1` if any case has status `"fail"` or `"error"`, else `0`.
+
+Failure modes:
+    - `NullBackend` raises `NotImplementedError` for unskipped cases.
+
+Side effects:
+    - Prints evaluation results to stdout and calls `sys.exit(main())`.
+
+References:
+    - `makefile` (`eval`, `eval-mechanics`, `eval-router`, `eval-agent`).
+"""
+
 # src/vesper/eval/__main__.py
 import argparse
 import asyncio
@@ -12,7 +41,10 @@ from .schema import Case, TurnResult
 
 
 class NullBackend:
+    """Placeholder eval backend for smoke runs where all cases are skipped."""
+
     async def run_case(self, case: Case) -> TurnResult:
+        """Raise `NotImplementedError` if an unskipped case reaches `NullBackend`."""
         raise NotImplementedError("no backend yet: this case should be marked skip")
 
 
@@ -25,6 +57,7 @@ CASES = Path(__file__).parent / "cases"
 
 
 def main() -> int:
+    """Parse CLI arguments, run the selected eval suite, and return exit code (`0` or `1`)."""
     ap = argparse.ArgumentParser(prog="vesper.eval")
     sub = ap.add_subparsers(dest="cmd", required=True)
     run = sub.add_parser("run")

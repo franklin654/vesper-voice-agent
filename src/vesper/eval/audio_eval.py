@@ -1,4 +1,35 @@
-"""`make eval-audio` runner: stream recorded WAV fixtures through VAD -> local recognizer -> router (Guide §10.5)."""
+"""Recorded-WAV audio evaluation runner (`make eval-audio`) for Step 10 local-first STT.
+
+Layer:
+    Eval / Audio. Streams recorded 16 kHz mono int16 WAV fixtures from
+    `fixtures/manifest.jsonl` through `HybridStt` (VAD + closed-grammar Vosk
+    + `FakeCloudStt`) into `Tier1Router` to measure local hit rate, cloud
+    fallbacks, and wrong-action count without live network or microphone I/O.
+
+Boundaries:
+    - Offline fixture evaluator only; never opens microphone hardware or
+      connects to Sarvam AI.
+
+Feature flags:
+    - Selects `SileroVad` or `WebRtcVad` from `--vad` or `cfg.stt.vad`.
+
+Concurrency:
+    - Async per-fixture evaluation on the caller's `asyncio` event loop.
+
+Invariants:
+    - Pads each WAV with 480 ms of trailing silence so VAD hangover fires
+      cleanly at clip end.
+
+Failure modes:
+    - Missing manifest file prints to `stderr` and exits `1`.
+
+Side effects:
+    - Reads WAV fixtures and local VAD/Vosk models from disk and creates a
+      temporary SQLite DB cleaned up in `finally`.
+
+References:
+    - Phase 2 Guide v2.0.6 (§10.5), ADR 0006 (Part 2).
+"""
 
 import argparse
 import asyncio
@@ -62,15 +93,18 @@ class FakeCloudStt:
     """Replays pre-recorded cloud transcript when local recognizer misses."""
 
     def __init__(self, transcript: str | None) -> None:
+        """Initialise the fake cloud STT returning `transcript` on replay."""
         self._transcript = transcript
         self.replayed_frames: list[bytes] = []
 
     async def open_early(self, *, trace: Any = None) -> None:
+        """Return `None` (no live socket opened in offline audio evals)."""
         return None
 
     async def replay_and_finish(
         self, buffered_frames: list[bytes], *_args: Any, **_kwargs: Any
     ) -> SttResult:
+        """Record `buffered_frames` and return the pre-recorded `SttResult`."""
         self.replayed_frames = list(buffered_frames)
         return SttResult(
             self._transcript,
@@ -81,6 +115,8 @@ class FakeCloudStt:
 
 @dataclass
 class AudioEvalSummary:
+    """Aggregate local-hit, cloud-fallback, routing, and wrong-action counts."""
+
     total: int
     available: int
     local_hits: int
@@ -117,6 +153,7 @@ async def run_audio_eval(
     vad_kind: str | None = None,
     confidence_floor: float | None = None,
 ) -> AudioEvalSummary:
+    """Evaluate all available WAV entries in `manifest_path` and return an `AudioEvalSummary`."""
     cfg = cfg or load_config()
     entries = [
         json.loads(line)
@@ -271,6 +308,7 @@ async def run_audio_eval(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse CLI flags (`--manifest`, `--vad`, `--floor`) and run the audio eval."""
     ap = argparse.ArgumentParser(description="Run Phase 2 Step 10 audio fixture eval")
     ap.add_argument("--manifest", type=Path, default=Path("fixtures/manifest.jsonl"))
     ap.add_argument("--vad", choices=["silero", "webrtc"], default=None)

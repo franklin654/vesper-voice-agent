@@ -1,18 +1,35 @@
-"""Runs eval cases through the real LangChainBackend (`--backend langchain`).
+"""LangChain eval backend (`--backend langchain`) for mechanics and live agent suites.
 
-By default it talks to your llama-server. A case with `context.model_script` uses the scripted
-model instead (see scripted.py), so failure cases are deterministic.
+Layer:
+    Eval / Agent Backend. Executes `Case` scripts through the real
+    `LangChainBackend`, `AsyncSqliteSaver`, `Dispatcher`, and `Registry`
+    (using `ScriptedModel` when `context.model_script` is set, or the
+    configured `llama-server` otherwise).
 
-Script steps a case may use:
-    expect_event: <type>   the last stream must have produced this event (e.g. ask_user)
-    reply: "<text>"        answer the pending question
-    wait_s: <seconds>      stay silent; at or past the follow-up timeout the question times out
-                           (virtual clock: nothing really sleeps)
-    advance_s: <seconds>   advance the session idle clock between turns
-    new_session: true      invoke `session.new` to start a fresh conversation
-    turn: "<text>"         start a subsequent turn in the same case
-    restart_daemon: true   close and reopen the database, then recover paused threads as the
-                           daemon does at start-up
+Boundaries:
+    - Eval harness only; isolates each case in a temporary SQLite directory
+      and always closes `aiosqlite` connections in `finally`.
+
+Feature flags:
+    - None; registers time, calc, placeholders, session, and reminder handlers.
+
+Concurrency:
+    - Async per-case execution on the caller's `asyncio` event loop with a
+      virtual clock for `wait_s` / `advance_s` script steps.
+
+Invariants:
+    - Caps repeated timeout resumes at `MAX_TIMEOUT_RESUMES = 3` so parked
+      threads are detected cleanly without infinite loops.
+
+Failure modes:
+    - Propagates exceptions to `runner.py`, which records `status="error"`.
+
+Side effects:
+    - Writes temporary SQLite checkpoints and `vesper.db` inside a
+      `TemporaryDirectory` cleaned up on exit.
+
+References:
+    - Phase 1 Step 7 Guide v1.2, `make eval-mechanics`, `make eval-agent`.
 """
 
 import contextlib
@@ -57,14 +74,19 @@ MAX_TIMEOUT_RESUMES = (
 
 
 async def collect(stream):
+    """Drain an async `Event` iterator into a list."""
     return [ev async for ev in stream]
 
 
 class AgentEvalBackend:
+    """Eval `Backend` running each `Case` in an isolated temporary `LangChainBackend`."""
+
     def __init__(self, cfg=None):
+        """Initialise the backend with optional `Config` (defaults to `load_config()`)."""
         self.cfg = cfg or load_config()
 
     async def run_case(self, case: Case) -> TurnResult:
+        """Run `case` in a fresh temporary directory and close all DB handles afterwards."""
         with tempfile.TemporaryDirectory() as tmp:
             run = _CaseRun(self.cfg, case, Path(tmp))
             try:

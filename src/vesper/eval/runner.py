@@ -1,3 +1,36 @@
+"""Eval suite loader, expectation checker, and repeated-run executor.
+
+Layer:
+    Eval / Runner. Loads all `*.yaml` files under `cases/`, evaluates
+    `Expect`, `forbid`, and `forbid_tools` against `TurnResult`, and runs
+    single or repeated (`case.repeat > 1`) eval cases.
+
+Boundaries:
+    - Assertion and orchestration logic only; backend wiring lives in
+      `agent_backend.py` and `router_backend.py`.
+
+Feature flags:
+    - None.
+
+Concurrency:
+    - Runs cases sequentially on the caller's `asyncio` event loop.
+
+Invariants:
+    - Duplicate case IDs across YAML files fail fast via `assert`.
+    - Any `forbid` side effect or `forbid_tools` hit immediately fails a
+      repeated case regardless of `min_pass`.
+
+Failure modes:
+    - Uncaught backend exceptions are caught per case and reported as
+      `status="error"`.
+
+Side effects:
+    - Reads `cases/*.yaml` from disk.
+
+References:
+    - Design v2.0.6 (Evaluation).
+"""
+
 # src/vesper/eval/runner.py
 from pathlib import Path
 
@@ -17,6 +50,7 @@ FIELDS = (
 
 
 def load_cases(root: Path) -> list[Case]:
+    """Load and validate all `*.yaml` eval cases under `root`, asserting unique IDs."""
     cases, seen = [], set()
     for f in sorted(root.glob("*.yaml")):
         for raw in yaml.safe_load(f.read_text(encoding="utf-8")) or []:
@@ -41,6 +75,7 @@ def check_forbidden(case: Case, turn: TurnResult) -> list[str]:
 
 
 def check(case: Case, turn: TurnResult) -> list[str]:
+    """Return a list of expectation/forbidden-action failure messages for `turn` (empty = pass)."""
     e, problems = case.expect, []
     if not (
         any(getattr(e, f) is not None for f in FIELDS)
@@ -176,6 +211,7 @@ async def _run_repeated(case: Case, backend: Backend) -> tuple[Case, str, str]:
 
 
 async def run_suite(cases: list[Case], backend: Backend, tag: str | None = None):
+    """Run all `cases` matching optional `tag` against `backend` and return `(case, status, note)` rows."""
     results = []
     for case in cases:
         if tag and tag not in case.tags:

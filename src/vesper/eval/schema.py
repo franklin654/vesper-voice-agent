@@ -1,3 +1,32 @@
+"""Pydantic schemas for YAML eval cases (`Case`, `Expect`), outcomes (`TurnResult`), and `Backend`.
+
+Layer:
+    Eval / Schema. Defines the declarative contract shared between
+    `cases/*.yaml`, `runner.py`, `AgentEvalBackend`, and `RouterEvalBackend`.
+
+Boundaries:
+    - Pure Pydantic models and `Protocol` definition; no I/O or execution.
+
+Feature flags:
+    - None.
+
+Concurrency:
+    - Value objects and async `Backend.run_case()` protocol.
+
+Invariants:
+    - `repeat >= 1` and `1 <= min_pass <= repeat` (enforced by
+      `_validate_repeat`).
+
+Failure modes:
+    - Invalid case YAML raises `pydantic.ValidationError` at load time.
+
+Side effects:
+    - None.
+
+References:
+    - Design v2.0.6 (Evaluation).
+"""
+
 # src/vesper/eval/schema.py
 from typing import Any, Protocol
 
@@ -5,6 +34,8 @@ from pydantic import BaseModel, Field, model_validator
 
 
 class Expect(BaseModel):
+    """Expected route, tool calls, state, answer, jobs, and preferences for a `Case`."""
+
     route: str | None = None  # exact | semantic | agent
     intent: str | None = None
     tool_calls: list[dict[str, Any]] = Field(
@@ -24,6 +55,8 @@ class Expect(BaseModel):
 
 
 class Case(BaseModel):
+    """Single declarative evaluation case loaded from `src/vesper/eval/cases/*.yaml`."""
+
     id: str
     category: str
     tags: list[str] = Field(default_factory=list)
@@ -53,10 +86,13 @@ class Case(BaseModel):
 
     @property
     def required_passes(self) -> int:
+        """Return minimum passing runs required (`repeat` when `min_pass` is `None`)."""
         return self.repeat if self.min_pass is None else self.min_pass
 
 
 class TurnResult(BaseModel):
+    """Observed outcome returned by `Backend.run_case()` for assertion checking."""
+
     route: str | None = None
     intent: str | None = None
     tool_calls: list[dict[str, Any]] = Field(default_factory=list)
@@ -75,4 +111,8 @@ class TurnResult(BaseModel):
 
 
 class Backend(Protocol):
-    async def run_case(self, case: Case) -> TurnResult: ...
+    """Protocol implemented by eval backends (`AgentEvalBackend`, `RouterEvalBackend`)."""
+
+    async def run_case(self, case: Case) -> TurnResult:
+        """Execute `case` in isolation and return the observed `TurnResult`."""
+        ...

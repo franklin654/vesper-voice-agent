@@ -1,4 +1,39 @@
-"""Eval backend for `make eval-router` (CompositeBackend + fake desktop runner + ScriptedModel)."""
+"""Router eval backend (`--backend router`) using `CompositeBackend`, fake runners, and `ScriptedModel`.
+
+Layer:
+    Eval / Router Backend. Wires a complete isolated Phase 2 stack
+    (`EntityStore`, `FakeWindowManager`, fake subprocess runner, `Registry`,
+    `Dispatcher`, `Tier1Router`, optional cached `SemanticRouter`,
+    `LangChainBackend` with `ScriptedModel`, and `CompositeBackend`) in a
+    temporary directory per `Case`.
+
+Boundaries:
+    - Offline deterministic evaluation only; never executes real desktop
+      commands or touches user files/databases.
+
+Feature flags:
+    - Defaults to all Phase 2 router/handler features enabled, overridden per
+      case via `case.context.features`.
+
+Concurrency:
+    - Async per-case execution on the caller's `asyncio` event loop; caches
+      the `OnnxEmbedder` across cases via `_MemoEmbedder` for fast suite runs.
+
+Invariants:
+    - Always closes both `Db` and `aiosqlite` checkpoint connections in
+      `finally`.
+
+Failure modes:
+    - Missing local embedding model gracefully skips Tier-2 semantic routing
+      for cases that don't require it.
+
+Side effects:
+    - Creates temporary SQLite DBs and fake trash/file trees cleaned up after
+      each case.
+
+References:
+    - `make eval-router`, Phase 2 Guide v2.0.6 (§3, §5–§9).
+"""
 
 import contextlib
 import tempfile
@@ -139,9 +174,11 @@ class RouterEvalBackend:
     """Runs router eval cases through CompositeBackend with a fake desktop runner and ScriptedModel."""
 
     def __init__(self, cfg: Config | None = None):
+        """Initialise the router eval backend with optional `Config` (defaults to `load_config()`)."""
         self.cfg = cfg or load_config()
 
     async def run_case(self, case: Case) -> TurnResult:
+        """Run `case` in a fresh temporary directory and return its `TurnResult`."""
         with tempfile.TemporaryDirectory() as tmp:
             return await self._play(case, Path(tmp))
 
