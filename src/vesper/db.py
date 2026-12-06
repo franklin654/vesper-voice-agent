@@ -1,3 +1,43 @@
+"""Async SQLite database wrapper and schema definition (`SCHEMA_VERSION = 4`).
+
+Layer:
+    Core / Persistence. Owns the single `aiosqlite` connection shared by
+    `AuditLog`, `UndoLog`, `EntityStore`, `Prefs`, `JobStore`, and the Tier-2
+    semantic router embedding cache (`intent_embeddings`).
+
+Boundaries:
+    - Owns connection lifecycle and DDL only; must not contain domain queries
+      or import handlers, router, or agent modules.
+    - The LangGraph checkpointer uses its own `AsyncSqliteSaver` database
+      file, separate from `vesper.db`.
+
+Feature flags:
+    - None; opened unconditionally by the daemon.
+
+Concurrency:
+    - Async-only (`aiosqlite`) used from the daemon's single `asyncio` event
+      loop. Always `await db.close()` on daemon shutdown and test teardown so
+      the `aiosqlite` worker thread terminates cleanly.
+
+Invariants:
+    - `SCHEMA_VERSION = 4`.
+    - Opened with `PRAGMA journal_mode=WAL`, `PRAGMA foreign_keys=ON`, and
+      `aiosqlite.Row` row factory.
+    - Schema creation is idempotent (`CREATE TABLE IF NOT EXISTS`).
+
+Failure modes:
+    - Accessing `Db.conn` before `await db.open()` raises `RuntimeError`.
+    - Filesystem permission or disk-full errors propagate from `open()` and
+      fail daemon start-up cleanly.
+
+Side effects:
+    - Creates parent directories and SQLite database/WAL/SHM files on disk.
+
+References:
+    - Design v2.0.6 (Persistence), Phase 2 Guide v2.0.6 (§1, §4, §8, §9),
+      ADR 0003, ADR 0006.
+"""
+
 import contextlib
 from pathlib import Path
 
@@ -123,16 +163,27 @@ class Db:
     """Owns the single Phase 2 SQLite connection (WAL mode, aiosqlite)."""
 
     def __init__(self, path: Path | str):
+        """Initialise the database wrapper for `path` (does not open yet)."""
         self.path = Path(path).expanduser()
         self._conn: aiosqlite.Connection | None = None
 
     @property
     def conn(self) -> aiosqlite.Connection:
+        """Return the open `aiosqlite.Connection`.
+
+        Raises:
+            RuntimeError: If `await open()` has not been called yet or the
+                connection has been closed.
+        """
         if self._conn is None:
             raise RuntimeError("Db is not open; call `await db.open()` first")
         return self._conn
 
     async def open(self) -> None:
+        """Open the SQLite database, enable WAL and foreign keys, and apply DDL.
+
+        Idempotent: subsequent calls when already open are no-ops.
+        """
         if self._conn is not None:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -150,6 +201,7 @@ class Db:
         self._conn = conn
 
     async def close(self) -> None:
+        """Close the underlying `aiosqlite` connection, suppressing close errors."""
         if self._conn is not None:
             with contextlib.suppress(Exception):
                 await self._conn.close()

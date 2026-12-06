@@ -1,3 +1,37 @@
+"""Per-turn latency tracing and JSONL summary statistics.
+
+Layer:
+    Core / Observability. Created per turn by `Supervisor` (or wake/STT
+    entry points) to record monotonic millisecond milestones and append one
+    JSON line per completed turn.
+
+Boundaries:
+    - Lightweight timing and file-append utility; must not import daemon,
+      audio, or agent modules.
+
+Feature flags:
+    - None.
+
+Concurrency:
+    - Each `Trace` instance is owned by a single turn on the `asyncio` event
+      loop. `dump()` performs a brief synchronous append.
+
+Invariants:
+    - All recorded marks are non-negative integers in milliseconds elapsed
+      since `Trace.__init__` (`time.monotonic()`).
+
+Failure modes:
+    - `dump()` can raise `OSError` if the target directory is not writable;
+      `Supervisor` guards trace emission inside its turn `finally` block.
+
+Side effects:
+    - `Trace.dump()` creates parent directories and appends a JSON line to
+      disk.
+
+References:
+    - Implementation Plan v2.0.6 (Trace), `docs/latency-baseline.md`.
+"""
+
 import json
 import statistics
 import time
@@ -10,6 +44,7 @@ class Trace:
     """Millisecond marks since the turn started. One JSON line per turn."""
 
     def __init__(self, turn_id: str, *, source: str = "typed"):
+        """Start a latency trace for `turn_id` with utterance `source`."""
         self.turn_id = turn_id
         self.t0 = time.monotonic()
         self.ts = datetime.now().astimezone().isoformat(timespec="seconds")
@@ -22,11 +57,20 @@ class Trace:
         }
 
     def mark(self, name: str) -> int:
+        """Record a named milestone in milliseconds since the turn started.
+
+        Args:
+            name: Milestone label (e.g. `"agent_start"`, `"first_token"`).
+
+        Returns:
+            Elapsed time in milliseconds.
+        """
         ms = round((time.monotonic() - self.t0) * 1000)
         self.marks[name] = ms
         return ms
 
     def dump(self, path: str = "trace.jsonl") -> None:
+        """Append this turn's marks and metadata as one JSON line to `path`."""
         out = Path(path)
         out.parent.mkdir(parents=True, exist_ok=True)
         payload = {
