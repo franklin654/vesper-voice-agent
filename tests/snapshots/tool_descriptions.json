@@ -1,0 +1,1293 @@
+{
+  "ask_user": {
+    "args_schema": {
+      "description": "Ask the user one short, specific question. This is the only way to ask the user anything.\nUse only when a required detail is missing and cannot be reasonably inferred or defaulted.",
+      "properties": {
+        "question": {
+          "title": "Question",
+          "type": "string"
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "title": "ask_user",
+      "type": "object"
+    },
+    "description": "Ask the user one short, specific question. This is the only way to ask the user anything.\nUse only when a required detail is missing and cannot be reasonably inferred or defaulted.",
+    "name": "ask_user"
+  },
+  "handlers": {
+    "app.open": {
+      "args_schema": {
+        "properties": {
+          "app_id": {
+            "description": "Application entity ID (`app:...`).",
+            "title": "App Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id"
+        ],
+        "title": "AppOpenArgs",
+        "type": "object"
+      },
+      "description": "Launch an installed desktop application by its entity ID.",
+      "model_name": "app_open"
+    },
+    "brightness.down": {
+      "args_schema": {
+        "properties": {
+          "step": {
+            "default": 10,
+            "description": "Brightness step percentage.",
+            "maximum": 50,
+            "minimum": 1,
+            "title": "Step",
+            "type": "integer"
+          }
+        },
+        "title": "BrightnessStepArgs",
+        "type": "object"
+      },
+      "description": "Decrease screen brightness.",
+      "model_name": "brightness_down"
+    },
+    "brightness.set": {
+      "args_schema": {
+        "properties": {
+          "level": {
+            "description": "Target screen brightness percentage (1 to 100).",
+            "title": "Level",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "level"
+        ],
+        "title": "BrightnessSetArgs",
+        "type": "object"
+      },
+      "description": "Set screen brightness to a percentage.",
+      "model_name": "brightness_set"
+    },
+    "brightness.up": {
+      "args_schema": {
+        "properties": {
+          "step": {
+            "default": 10,
+            "description": "Brightness step percentage.",
+            "maximum": 50,
+            "minimum": 1,
+            "title": "Step",
+            "type": "integer"
+          }
+        },
+        "title": "BrightnessStepArgs",
+        "type": "object"
+      },
+      "description": "Increase screen brightness.",
+      "model_name": "brightness_up"
+    },
+    "calc.eval": {
+      "args_schema": {
+        "properties": {
+          "expression": {
+            "description": "Arithmetic expression such as '17*23' or 'sqrt(16)+2**3'.",
+            "title": "Expression",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expression"
+        ],
+        "title": "CalcArgs",
+        "type": "object"
+      },
+      "description": "Evaluate a basic arithmetic expression safely.",
+      "model_name": "calc"
+    },
+    "clipboard.copy_text": {
+      "args_schema": {
+        "properties": {
+          "text": {
+            "description": "Text to place on the system clipboard.",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "CopyTextArgs",
+        "type": "object"
+      },
+      "description": "Copy text to the system clipboard.",
+      "model_name": "clipboard_copy_text"
+    },
+    "clipboard.read": {
+      "args_schema": null,
+      "description": "Read text from the system clipboard.",
+      "model_name": "clipboard_read"
+    },
+    "date.today": {
+      "args_schema": null,
+      "description": "Return today's local date.",
+      "model_name": "get_date"
+    },
+    "files.copy": {
+      "args_schema": {
+        "properties": {
+          "file_id": {
+            "description": "Source file or folder entity ID.",
+            "title": "File Id",
+            "type": "string"
+          },
+          "folder_id": {
+            "description": "Destination folder entity ID.",
+            "title": "Folder Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_id",
+          "folder_id"
+        ],
+        "title": "_CopyMoveArgs",
+        "type": "object"
+      },
+      "description": "Copy a file or folder into a destination folder without overwriting.",
+      "model_name": "files_copy"
+    },
+    "files.move": {
+      "args_schema": {
+        "properties": {
+          "file_id": {
+            "description": "Source file or folder entity ID.",
+            "title": "File Id",
+            "type": "string"
+          },
+          "folder_id": {
+            "description": "Destination folder entity ID.",
+            "title": "Folder Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_id",
+          "folder_id"
+        ],
+        "title": "_CopyMoveArgs",
+        "type": "object"
+      },
+      "description": "Move a file or folder to another folder on the same filesystem.",
+      "model_name": "files_move"
+    },
+    "files.move_path": {
+      "args_schema": {
+        "properties": {
+          "dst": {
+            "title": "Dst",
+            "type": "string"
+          },
+          "src": {
+            "title": "Src",
+            "type": "string"
+          }
+        },
+        "required": [
+          "src",
+          "dst"
+        ],
+        "title": "_MovePathArgs",
+        "type": "object"
+      },
+      "description": "Internal undo helper: move a file back to its prior path.",
+      "model_name": "files_move_path"
+    },
+    "files.open": {
+      "args_schema": {
+        "properties": {
+          "file_id": {
+            "description": "File entity ID from files.search.",
+            "title": "File Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_id"
+        ],
+        "title": "_FileIdArgs",
+        "type": "object"
+      },
+      "description": "Open a non-executable file with the default desktop app.",
+      "model_name": "files_open"
+    },
+    "files.rename": {
+      "args_schema": {
+        "properties": {
+          "file_id": {
+            "description": "File or folder entity ID to rename.",
+            "title": "File Id",
+            "type": "string"
+          },
+          "new_name": {
+            "description": "New filename (no slashes).",
+            "title": "New Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_id",
+          "new_name"
+        ],
+        "title": "_RenameArgs",
+        "type": "object"
+      },
+      "description": "Rename a file or folder in place.",
+      "model_name": "files_rename"
+    },
+    "files.restore_trash": {
+      "args_schema": {
+        "properties": {
+          "trash_name": {
+            "title": "Trash Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trash_name"
+        ],
+        "title": "_RestoreTrashArgs",
+        "type": "object"
+      },
+      "description": "Internal undo helper: restore a file from XDG Trash.",
+      "model_name": "files_restore_trash"
+    },
+    "files.reveal": {
+      "args_schema": {
+        "properties": {
+          "file_id": {
+            "description": "File entity ID from files.search.",
+            "title": "File Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_id"
+        ],
+        "title": "_FileIdArgs",
+        "type": "object"
+      },
+      "description": "Open the folder containing a file.",
+      "model_name": "files_reveal"
+    },
+    "files.search": {
+      "args_schema": {
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional kind filter: file, folder, or all.",
+            "title": "Kind"
+          },
+          "query": {
+            "description": "File or folder name to search for.",
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "_SearchArgs",
+        "type": "object"
+      },
+      "description": "Search files or folders inside allowed roots by name.",
+      "model_name": "search_files"
+    },
+    "files.trash": {
+      "args_schema": {
+        "properties": {
+          "file_id": {
+            "description": "File entity ID from files.search.",
+            "title": "File Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_id"
+        ],
+        "title": "_FileIdArgs",
+        "type": "object"
+      },
+      "description": "Move a single file or folder to Trash.",
+      "model_name": "files_trash"
+    },
+    "files.trash_many": {
+      "args_schema": {
+        "properties": {
+          "file_ids": {
+            "description": "Up to 20 file entity IDs to move to Trash.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "File Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "file_ids"
+        ],
+        "title": "_TrashManyArgs",
+        "type": "object"
+      },
+      "description": "Move up to 20 files or folders to Trash (always confirms).",
+      "model_name": "files_trash_many"
+    },
+    "files.trash_path": {
+      "args_schema": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "_TrashPathArgs",
+        "type": "object"
+      },
+      "description": "Internal undo helper: trash a copied file.",
+      "model_name": "files_trash_path"
+    },
+    "folders.resolve": {
+      "args_schema": {
+        "properties": {
+          "name": {
+            "description": "Spoken folder name or path segments.",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "_FolderResolveArgs",
+        "type": "object"
+      },
+      "description": "Internal folder resolver used by the router.",
+      "model_name": "folders_resolve"
+    },
+    "lock.screen": {
+      "args_schema": null,
+      "description": "Lock the desktop session.",
+      "model_name": "lock_screen"
+    },
+    "media.next": {
+      "args_schema": null,
+      "description": "Skip to the next media track.",
+      "model_name": "media_next"
+    },
+    "media.pause": {
+      "args_schema": null,
+      "description": "Pause the currently playing media.",
+      "model_name": "media_pause"
+    },
+    "media.play": {
+      "args_schema": null,
+      "description": "Resume or start media playback.",
+      "model_name": "media_play"
+    },
+    "media.play_file": {
+      "args_schema": {
+        "properties": {
+          "file_id": {
+            "description": "Entity ID (`track:...` or video `file:...`) from search results.",
+            "title": "File Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_id"
+        ],
+        "title": "PlayFileArgs",
+        "type": "object"
+      },
+      "description": "Play a local music track or video file by its entity ID.",
+      "model_name": "media_play_file"
+    },
+    "media.play_pause": {
+      "args_schema": null,
+      "description": "Toggle media play/pause.",
+      "model_name": "media_play_pause"
+    },
+    "media.previous": {
+      "args_schema": null,
+      "description": "Go back to the previous media track.",
+      "model_name": "media_previous"
+    },
+    "media.stop": {
+      "args_schema": null,
+      "description": "Stop media playback.",
+      "model_name": "media_stop"
+    },
+    "net.bluetooth_off": {
+      "args_schema": null,
+      "description": "Turn Bluetooth off.",
+      "model_name": "net_bluetooth_off"
+    },
+    "net.bluetooth_on": {
+      "args_schema": null,
+      "description": "Turn Bluetooth on.",
+      "model_name": "net_bluetooth_on"
+    },
+    "net.wifi_off": {
+      "args_schema": null,
+      "description": "Turn Wi-Fi off.",
+      "model_name": "net_wifi_off"
+    },
+    "net.wifi_on": {
+      "args_schema": null,
+      "description": "Turn Wi-Fi on.",
+      "model_name": "net_wifi_on"
+    },
+    "reminder.ack": {
+      "args_schema": {
+        "properties": {
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional reminder/timer job ID.",
+            "title": "Job Id"
+          }
+        },
+        "title": "_JobIdOptionalArgs",
+        "type": "object"
+      },
+      "description": "Acknowledge a fired reminder.",
+      "model_name": "reminder_ack"
+    },
+    "reminder.cancel": {
+      "args_schema": {
+        "properties": {
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional reminder/timer job ID.",
+            "title": "Job Id"
+          }
+        },
+        "title": "_JobIdOptionalArgs",
+        "type": "object"
+      },
+      "description": "Cancel an active reminder or timer.",
+      "model_name": "reminder_cancel"
+    },
+    "reminder.create": {
+      "args_schema": {
+        "properties": {
+          "text": {
+            "description": "What to remind the user about.",
+            "title": "Text",
+            "type": "string"
+          },
+          "when": {
+            "description": "Pass the user's own words for the time (for example 'tomorrow morning', 'in ten minutes', 'friday at 5 pm'). Do not convert it to a date or an hour yourself.",
+            "title": "When",
+            "type": "string"
+          }
+        },
+        "required": [
+          "when",
+          "text"
+        ],
+        "title": "_CreateReminderArgs",
+        "type": "object"
+      },
+      "description": "Create a reminder. Pass the user's own words for the time (for example 'tomorrow morning', 'in ten minutes', 'friday at 5 pm'). Do not convert it to a date or an hour yourself.",
+      "model_name": "set_reminder"
+    },
+    "reminder.list": {
+      "args_schema": null,
+      "description": "List active upcoming reminders and timers.",
+      "model_name": "reminder_list"
+    },
+    "reminder.snooze": {
+      "args_schema": {
+        "properties": {
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional reminder job ID.",
+            "title": "Job Id"
+          },
+          "minutes": {
+            "default": 10,
+            "description": "Snooze duration in minutes.",
+            "maximum": 1440,
+            "minimum": 1,
+            "title": "Minutes",
+            "type": "integer"
+          }
+        },
+        "title": "_SnoozeArgs",
+        "type": "object"
+      },
+      "description": "Snooze a fired reminder for a number of minutes.",
+      "model_name": "reminder_snooze"
+    },
+    "screenshot.take": {
+      "args_schema": {
+        "properties": {
+          "mode": {
+            "default": "full",
+            "description": "Capture full screen or active window.",
+            "enum": [
+              "full",
+              "active"
+            ],
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "title": "ScreenshotArgs",
+        "type": "object"
+      },
+      "description": "Take a screenshot and save it under ~/Pictures/Screenshots.",
+      "model_name": "screenshot_take"
+    },
+    "screenshot.undo_remove": {
+      "args_schema": {
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_id"
+        ],
+        "title": "UndoScreenshotArgs",
+        "type": "object"
+      },
+      "description": "Remove a screenshot previously created by Vesper (undo inverse).",
+      "model_name": "screenshot_undo_remove"
+    },
+    "session.command_end": {
+      "args_schema": null,
+      "description": "",
+      "model_name": "session_command_end"
+    },
+    "session.command_start": {
+      "args_schema": null,
+      "description": "",
+      "model_name": "session_command_start"
+    },
+    "session.new": {
+      "args_schema": null,
+      "description": "Start a fresh conversation session.",
+      "model_name": "session_new"
+    },
+    "system.stats": {
+      "args_schema": {
+        "properties": {
+          "kind": {
+            "description": "Which system metric to report.",
+            "enum": [
+              "cpu",
+              "memory",
+              "disk",
+              "battery",
+              "uptime"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "SystemStatsArgs",
+        "type": "object"
+      },
+      "description": "Report local CPU, memory, disk, battery, or uptime stats.",
+      "model_name": "system_stats"
+    },
+    "time.now": {
+      "args_schema": null,
+      "description": "Return the current local time.",
+      "model_name": "get_time"
+    },
+    "timer.set": {
+      "args_schema": {
+        "properties": {
+          "duration_s": {
+            "description": "Timer duration in seconds.",
+            "exclusiveMinimum": 0,
+            "title": "Duration S",
+            "type": "number"
+          },
+          "label": {
+            "default": "Timer",
+            "description": "Optional label for the timer.",
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "duration_s"
+        ],
+        "title": "_SetTimerArgs",
+        "type": "object"
+      },
+      "description": "Set a countdown timer for a duration in seconds.",
+      "model_name": "timer_set"
+    },
+    "undo.last": {
+      "args_schema": null,
+      "description": "Undo the most recent reversible action in this session.",
+      "model_name": "undo_last"
+    },
+    "units.convert": {
+      "args_schema": {
+        "properties": {
+          "from_unit": {
+            "description": "Source unit, e.g. 'km', 'miles', 'celsius'.",
+            "title": "From Unit",
+            "type": "string"
+          },
+          "to_unit": {
+            "description": "Target unit, e.g. 'miles', 'km', 'fahrenheit'.",
+            "title": "To Unit",
+            "type": "string"
+          },
+          "value": {
+            "description": "Numeric value to convert.",
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "value",
+          "from_unit",
+          "to_unit"
+        ],
+        "title": "UnitConvertArgs",
+        "type": "object"
+      },
+      "description": "Convert a numeric quantity between compatible units.",
+      "model_name": "units_convert"
+    },
+    "volume.down": {
+      "args_schema": {
+        "properties": {
+          "step": {
+            "default": 5,
+            "description": "Volume step percentage.",
+            "maximum": 50,
+            "minimum": 1,
+            "title": "Step",
+            "type": "integer"
+          }
+        },
+        "title": "VolumeStepArgs",
+        "type": "object"
+      },
+      "description": "Lower system output volume.",
+      "model_name": "volume_down"
+    },
+    "volume.mute": {
+      "args_schema": null,
+      "description": "Mute system audio output.",
+      "model_name": "volume_mute"
+    },
+    "volume.set": {
+      "args_schema": {
+        "properties": {
+          "level": {
+            "description": "Target volume percentage (0 to 100).",
+            "title": "Level",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "level"
+        ],
+        "title": "VolumeSetArgs",
+        "type": "object"
+      },
+      "description": "Set system output volume to a percentage.",
+      "model_name": "volume_set"
+    },
+    "volume.unmute": {
+      "args_schema": null,
+      "description": "Unmute system audio output.",
+      "model_name": "volume_unmute"
+    },
+    "volume.up": {
+      "args_schema": {
+        "properties": {
+          "step": {
+            "default": 5,
+            "description": "Volume step percentage.",
+            "maximum": 50,
+            "minimum": 1,
+            "title": "Step",
+            "type": "integer"
+          }
+        },
+        "title": "VolumeStepArgs",
+        "type": "object"
+      },
+      "description": "Raise system output volume.",
+      "model_name": "volume_up"
+    },
+    "web.open_site": {
+      "args_schema": {
+        "properties": {
+          "name": {
+            "description": "Configured site alias or bookmark name.",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "OpenSiteArgs",
+        "type": "object"
+      },
+      "description": "Open a site from configured aliases or browser bookmarks.",
+      "model_name": "web_open_site"
+    },
+    "web.open_url": {
+      "args_schema": {
+        "properties": {
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "OpenUrlArgs",
+        "type": "object"
+      },
+      "description": "Open a validated public http(s) URL in the default browser (router-only).",
+      "model_name": "web_open_url"
+    },
+    "web.search": {
+      "args_schema": {
+        "properties": {
+          "query": {
+            "description": "Search query text.",
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "WebSearchArgs",
+        "type": "object"
+      },
+      "description": "Search the web using the configured search engine.",
+      "model_name": "web_search"
+    },
+    "window.close": {
+      "args_schema": {
+        "properties": {
+          "window_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Window ID from windows.list; defaults to active window.",
+            "title": "Window Id"
+          }
+        },
+        "title": "_WindowTargetArgs",
+        "type": "object"
+      },
+      "description": "Close a window (always asks for confirmation).",
+      "model_name": "window_close"
+    },
+    "window.focus": {
+      "args_schema": {
+        "properties": {
+          "window_id": {
+            "description": "Window ID from windows.list.",
+            "title": "Window Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window_id"
+        ],
+        "title": "_WindowRequiredArgs",
+        "type": "object"
+      },
+      "description": "Focus (switch to) an open window by window_id.",
+      "model_name": "window_focus"
+    },
+    "window.fullscreen": {
+      "args_schema": {
+        "properties": {
+          "window_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Window ID from windows.list; defaults to active window.",
+            "title": "Window Id"
+          }
+        },
+        "title": "_WindowTargetArgs",
+        "type": "object"
+      },
+      "description": "Make a window fullscreen (defaults to the active window).",
+      "model_name": "window_fullscreen"
+    },
+    "window.maximize": {
+      "args_schema": {
+        "properties": {
+          "window_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Window ID from windows.list; defaults to active window.",
+            "title": "Window Id"
+          }
+        },
+        "title": "_WindowTargetArgs",
+        "type": "object"
+      },
+      "description": "Maximize a window (defaults to the active window).",
+      "model_name": "window_maximize"
+    },
+    "window.minimize": {
+      "args_schema": {
+        "properties": {
+          "window_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Window ID from windows.list; defaults to active window.",
+            "title": "Window Id"
+          }
+        },
+        "title": "_WindowTargetArgs",
+        "type": "object"
+      },
+      "description": "Minimize a window (defaults to the active window).",
+      "model_name": "window_minimize"
+    },
+    "window.move_to_desktop": {
+      "args_schema": {
+        "properties": {
+          "desktop": {
+            "description": "1-based virtual desktop number.",
+            "minimum": 1,
+            "title": "Desktop",
+            "type": "integer"
+          },
+          "window_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Window ID from windows.list; defaults to active window.",
+            "title": "Window Id"
+          }
+        },
+        "required": [
+          "desktop"
+        ],
+        "title": "_WindowDesktopArgs",
+        "type": "object"
+      },
+      "description": "Move a window to a 1-based virtual desktop number.",
+      "model_name": "window_move_to_desktop"
+    },
+    "window.restore": {
+      "args_schema": {
+        "properties": {
+          "window_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Window ID from windows.list; defaults to active window.",
+            "title": "Window Id"
+          }
+        },
+        "title": "_WindowTargetArgs",
+        "type": "object"
+      },
+      "description": "Restore a minimized, maximized, or fullscreen window.",
+      "model_name": "window_restore"
+    },
+    "window.restore_state": {
+      "args_schema": {
+        "properties": {
+          "desktop": {
+            "title": "Desktop",
+            "type": "integer"
+          },
+          "fullscreen": {
+            "title": "Fullscreen",
+            "type": "boolean"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Height"
+          },
+          "maximized": {
+            "title": "Maximized",
+            "type": "boolean"
+          },
+          "minimized": {
+            "title": "Minimized",
+            "type": "boolean"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Width"
+          },
+          "window_id": {
+            "title": "Window Id",
+            "type": "string"
+          },
+          "x": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "X"
+          },
+          "y": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Y"
+          }
+        },
+        "required": [
+          "window_id",
+          "minimized",
+          "maximized",
+          "fullscreen",
+          "desktop"
+        ],
+        "title": "_RestoreStateArgs",
+        "type": "object"
+      },
+      "description": "Internal undo helper restoring prior window state and geometry.",
+      "model_name": "window_restore_state"
+    },
+    "window.tile": {
+      "args_schema": {
+        "properties": {
+          "side": {
+            "description": "Tile side or corner: left, right, top, bottom, top-left, top-right, bottom-left, bottom-right.",
+            "title": "Side",
+            "type": "string"
+          },
+          "window_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Window ID from windows.list; defaults to active window.",
+            "title": "Window Id"
+          }
+        },
+        "required": [
+          "side"
+        ],
+        "title": "_WindowTileArgs",
+        "type": "object"
+      },
+      "description": "Snap/tile a window to left, right, top, bottom, or a corner.",
+      "model_name": "window_tile"
+    },
+    "windows.list": {
+      "args_schema": null,
+      "description": "List currently open desktop windows (ids, apps, titles, states).",
+      "model_name": "windows_list"
+    }
+  },
+  "placeholders": {
+    "files.search_placeholder": {
+      "args_schema": {
+        "properties": {
+          "query": {
+            "description": "File name or search query.",
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "SearchFilesArgs",
+        "type": "object"
+      },
+      "description": "Search the user's files by name and return matching paths.",
+      "model_name": "search_files"
+    },
+    "math.add": {
+      "args_schema": {
+        "properties": {
+          "a": {
+            "title": "A",
+            "type": "integer"
+          },
+          "b": {
+            "title": "B",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "a",
+          "b"
+        ],
+        "title": "AddArgs",
+        "type": "object"
+      },
+      "description": "Add two integers.",
+      "model_name": "add"
+    },
+    "reminder.create_placeholder": {
+      "args_schema": {
+        "properties": {
+          "text": {
+            "description": "What to remind the user about.",
+            "title": "Text",
+            "type": "string"
+          },
+          "when": {
+            "description": "ISO 8601 date and time, for example 2026-11-29T09:00+05:30, worked out from the date line at the top of the user's message.",
+            "title": "When",
+            "type": "string"
+          }
+        },
+        "required": [
+          "when",
+          "text"
+        ],
+        "title": "SetReminderArgs",
+        "type": "object"
+      },
+      "description": "Set a reminder. `when` is an ISO 8601 date and time, for example 2026-11-29T09:00+05:30,\nworked out from the date line at the top of the user's message. If the user gave no time, ask.",
+      "model_name": "set_reminder"
+    }
+  },
+  "protocol_schema": {
+    "command": {
+      "$defs": {
+        "CommandType": {
+          "enum": [
+            "submit_text",
+            "push_to_talk",
+            "cancel_turn",
+            "confirm",
+            "deny",
+            "select_candidate",
+            "undo",
+            "ack_reminder",
+            "snooze",
+            "new_session",
+            "start_command_session",
+            "end_command_session"
+          ],
+          "title": "CommandType",
+          "type": "string"
+        }
+      },
+      "properties": {
+        "data": {
+          "additionalProperties": true,
+          "title": "Data",
+          "type": "object"
+        },
+        "type": {
+          "$ref": "#/$defs/CommandType"
+        },
+        "v": {
+          "default": 2,
+          "title": "V",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "Command",
+      "type": "object"
+    },
+    "event": {
+      "$defs": {
+        "EventType": {
+          "enum": [
+            "state_changed",
+            "wake_detected",
+            "transcript_partial",
+            "transcript_final",
+            "route_decision",
+            "token",
+            "tool_started",
+            "tool_finished",
+            "ask_user",
+            "candidates",
+            "confirm_request",
+            "prompt_closed",
+            "action_done",
+            "reminder_fired",
+            "answer",
+            "error",
+            "health",
+            "trace"
+          ],
+          "title": "EventType",
+          "type": "string"
+        }
+      },
+      "properties": {
+        "data": {
+          "additionalProperties": true,
+          "title": "Data",
+          "type": "object"
+        },
+        "seq": {
+          "default": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "turn_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Turn Id"
+        },
+        "type": {
+          "$ref": "#/$defs/EventType"
+        },
+        "v": {
+          "default": 2,
+          "title": "V",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "Event",
+      "type": "object"
+    }
+  }
+}
