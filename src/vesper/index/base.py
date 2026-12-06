@@ -73,8 +73,6 @@ class Ambiguous:
 class Missing:
     """No indexed entity met the minimum match score floor."""
 
-    pass
-
 
 PickOutcome = Single | Ambiguous | Missing
 

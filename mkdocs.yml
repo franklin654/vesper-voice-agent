@@ -55,6 +55,11 @@ plugins:
 nav:
   - Home: index.md
   - Docstring Conventions: docstring-conventions.md
+  - Architecture:
+      - Daemon State Machine: architecture/daemon-state-machine.md
+      - Event Flow (Mic to Protocol): architecture/event-flow.md
+      - Single Tool-Call Path: architecture/tool-call-path.md
+      - Router Tiers & Fall-Through: architecture/router-tiers.md
   - API Reference: reference/
   - Design & Planning:
       - Design v2.0.6: Jarvis_Voice_Assistant___Design_v2_0_6.md

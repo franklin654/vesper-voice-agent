@@ -99,7 +99,7 @@ class FakeCloudStt:
 
     async def open_early(self, *, trace: Any = None) -> None:
         """Return `None` (no live socket opened in offline audio evals)."""
-        return None
+        return None  # noqa: RET501
 
     async def replay_and_finish(
         self, buffered_frames: list[bytes], *_args: Any, **_kwargs: Any
