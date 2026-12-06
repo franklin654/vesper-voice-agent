@@ -1,4 +1,49 @@
-"""Tier-2 semantic router backed by ONNX embeddings and SQLite vector cache (Phase 2 Guide §9)."""
+"""Tier-2 semantic router backed by local ONNX embeddings and SQLite vector cache.
+
+Layer:
+    Router (Tier 2). Catches natural paraphrases of eligible safe/reversible
+    intents when Tier 1 misses, using L2-normalised cosine similarity from
+    `OnnxEmbedder` (`Xenova/bge-small-en-v1.5` by default; ADR 0006) with a
+    middle-band `"Did you mean?"` selection prompt and fall-through to Tier 3.
+
+Boundaries:
+    - Never uses `transformers` (only `tokenizers` + `onnxruntime` + `numpy`).
+    - Never executes handlers directly; returns a `RouteDecision` to
+      `CompositeBackend`.
+    - Strictly excludes destructive/privileged intents and intents with
+      free-text or entity slots (`is_tier2_eligible()`).
+
+Feature flags:
+    - Gated by `features.semantic_router` (and requires `features.router`).
+
+Concurrency:
+    - Runs ONNX embedding on the dedicated 1-thread `embed_pool` executor via
+      `loop.run_in_executor` so inference never blocks the `asyncio` loop.
+    - Uses `ort_options()` (`intra_op=1`, `inter_op=1`, spinning off) for
+      near-zero idle CPU.
+
+Invariants:
+    - Direct accept requires `top.score >= accept` (configured via
+      `router.accept`, default `0.89`) AND `margin >= min_margin` (`0.05`).
+    - Middle band (`ask <= top.score < accept`, configured via `router.ask`,
+      default `0.79`) opens a top-3 `select` prompt (`prompts.select_s`);
+      scores below `ask` fall through to Tier 3.
+    - Intent example embeddings are cached in `vesper.db` (`intent_embeddings`
+      table keyed by `(model_id, text_hash)`).
+
+Failure modes:
+    - Missing ONNX model or `tokenizer.json` raises `FileNotFoundError` when
+      constructing `OnnxEmbedder`.
+    - Cancelled or timed-out middle-band prompts return a cancelled
+      `RouteDecision`.
+
+Side effects:
+    - Loads ONNX model on CPU, reads/writes `intent_embeddings` in
+      `vesper.db`, and emits `ROUTE_DECISION` events.
+
+References:
+    - Design v2.0.6 (Router), Phase 2 Guide v2.0.6 (§9), ADR 0006 (Part 1).
+"""
 
 import asyncio
 import hashlib
@@ -46,6 +91,8 @@ embed_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="embed")
 
 @dataclass(frozen=True)
 class ModelSpec:
+    """Pooling, prefix, and token-length specification for an embedding model."""
+
     name: str
     pooling: str  # "mean" | "cls"
     query_prefix: str = ""
@@ -87,8 +134,12 @@ def spec_for_model_path(model_dir: Path | str) -> ModelSpec:
 
 
 class Embedder(Protocol):
+    """Protocol for synchronous L2-normalised text embedding backends."""
+
     @property
-    def model_id(self) -> str: ...
+    def model_id(self) -> str:
+        """Stable cache key identifying the model architecture and weights."""
+        ...
 
     def embed_texts(self, texts: list[str], *, is_query: bool = False) -> np.ndarray:
         """Return L2-normalized `(len(texts), dim)` float32 embedding matrix."""
@@ -104,6 +155,12 @@ class OnnxEmbedder:
         *,
         spec: ModelSpec | None = None,
     ) -> None:
+        """Load `tokenizer.json` and ONNX model from `model_dir` using `ort_options()`.
+
+        Raises:
+            FileNotFoundError: If `tokenizer.json` or any `.onnx` file is
+                missing under `model_dir`.
+        """
         from onnxruntime import InferenceSession
         from tokenizers import Tokenizer
 
@@ -144,9 +201,11 @@ class OnnxEmbedder:
 
     @property
     def model_id(self) -> str:
+        """Return `"<spec.name>:<onnx_filename>"` for SQLite cache keying."""
         return self._model_id
 
     def embed_texts(self, texts: list[str], *, is_query: bool = False) -> np.ndarray:
+        """Encode `texts` into an L2-normalised `(len(texts), dim)` float32 matrix."""
         if not texts:
             return np.zeros((0, 1), dtype=np.float32)
         prefix = self.spec.query_prefix if is_query else self.spec.passage_prefix
@@ -291,6 +350,8 @@ def _text_hash(text: str) -> str:
 
 @dataclass(frozen=True)
 class SemanticMatch:
+    """Single scored Tier-2 intent candidate with deterministically extracted slots."""
+
     intent: CompiledIntent
     score: float
     args: dict[str, Any]
@@ -313,6 +374,11 @@ class SemanticRouter:
         select_s: float = 15.0,
         guards: dict[str, Callable[[], Awaitable[bool] | bool]] | None = None,
     ) -> None:
+        """Initialise the semantic router with similarity thresholds and `select_s` (seconds).
+
+        In production, `accept` and `ask` come from `router.accept` (`0.89`)
+        and `router.ask` (`0.79`), and `select_s` from `prompts.select_s`.
+        """
         self._eligible = [it for it in intents if is_tier2_eligible(it)]
         self.embedder = embedder
         self.prompts = prompts
@@ -331,10 +397,12 @@ class SemanticRouter:
 
     @property
     def ready(self) -> bool:
+        """Return `True` once `build_index()` has populated the embedding matrix."""
         return self._ready
 
     @property
     def eligible_intents(self) -> list[CompiledIntent]:
+        """Return a copy of the Tier-2-eligible `CompiledIntent` list."""
         return list(self._eligible)
 
     @property
@@ -460,6 +528,7 @@ class SemanticRouter:
         return matches
 
     async def route(self, turn: Turn) -> RouteDecision:
+        """Route `turn` via semantic similarity, emitting `ROUTE_DECISION` on Tier-2 match."""
         if not self._ready:
             return RouteDecision.agent()
         if turn.trace is not None:

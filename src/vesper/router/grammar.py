@@ -1,3 +1,35 @@
+"""Intent template compiler converting YAML pattern syntax to anchored regexes.
+
+Layer:
+    Router / Grammar. Compiles human-readable templates containing `{slot}`
+    captures, `[optional words]`, and `(a|b)` alternations into full-string
+    regular expressions and computes literal specificity scores.
+
+Boundaries:
+    - Pure string/regex compiler; no I/O or slot resolution.
+
+Feature flags:
+    - None.
+
+Concurrency:
+    - Called synchronously once at daemon start-up while loading intents.
+
+Invariants:
+    - Compiled regexes are anchored (`^...$`) and lowercase.
+    - `literal_len()` counts non-slot, non-optional literal characters so
+      more specific templates win tie-breakers.
+
+Failure modes:
+    - Malformed templates (unclosed brackets, empty groups, invalid slot
+      identifiers) raise `ValueError` at start-up.
+
+Side effects:
+    - None.
+
+References:
+    - Phase 2 Guide v2.0.6 (§3.2).
+"""
+
 import re
 
 _SLOT_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
@@ -54,6 +86,12 @@ def _piece(tok: str) -> tuple[str, bool]:
 
 
 def compile_template(template: str) -> re.Pattern[str]:
+    """Compile an intent template with `{slot}`, `[opt]`, and `(a|b)` into an anchored regex.
+
+    Raises:
+        ValueError: If `template` is empty, has unclosed delimiters, or
+            contains an invalid slot or choice group.
+    """
     toks = _tokens(template.strip().lower())
     if not toks:
         raise ValueError("Empty intent template")

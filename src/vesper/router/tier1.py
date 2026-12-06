@@ -1,4 +1,42 @@
-"""Tier-1 deterministic grammar router (Phase 2 Guide §3.3)."""
+"""Tier-1 deterministic grammar router with specificity tie-breaking and disambiguation.
+
+Layer:
+    Router (Tier 1). Normalises incoming utterances, matches them against
+    compiled YAML intent templates, evaluates optional runtime guards,
+    resolves slots via `SlotRegistry`, and prompts via `Prompts` when a slot
+    returns `Ambiguous`.
+
+Boundaries:
+    - Never executes handlers directly; returns a `RouteDecision` to
+      `CompositeBackend`.
+
+Feature flags:
+    - Gated by `features.router`.
+
+Concurrency:
+    - Async-only on the daemon's `asyncio` event loop.
+
+Invariants:
+    - Multi-intent ties require the winner to exceed the runner-up by at
+      least `MIN_LITERAL_MARGIN = 3` literal characters; closer ties fall
+      through to Tier 2 / Tier 3 (`RouteDecision.agent()`).
+    - Slots are pre-resolved before tie-breaking so an intent whose typed
+      slot fails (e.g. `open {url}` on `"open firefox"`) never blocks a valid
+      intent.
+    - Emits `EventType.ROUTE_DECISION` and records `route_start` / `route_end`
+      trace marks on every `route()` call.
+
+Failure modes:
+    - Cancelled or timed-out disambiguation prompts return a cancelled
+      `RouteDecision` (preventing unwanted LLM fall-through).
+
+Side effects:
+    - Emits `ROUTE_DECISION` events, logs route decisions, and opens `select`
+      prompts on `Ambiguous` slots.
+
+References:
+    - Design v2.0.6 (Router), Phase 2 Guide v2.0.6 (§3.3).
+"""
 
 import inspect
 import logging
@@ -32,6 +70,7 @@ class Tier1Router:
         select_s: float = 15.0,
         guards: dict[str, Callable[[], Awaitable[bool] | bool]] | None = None,
     ):
+        """Initialise the Tier-1 router with compiled intents, slots, `select_s` (seconds), and guards."""
         self.intents = intents
         self.slots = slots
         self.prompts = prompts
@@ -85,6 +124,7 @@ class Tier1Router:
         return True
 
     async def route(self, turn: Turn) -> RouteDecision:
+        """Match `turn.utterance` against Tier-1 intents, emitting `ROUTE_DECISION` and trace marks."""
         if turn.trace is not None:
             turn.trace.mark("route_start")
         try:

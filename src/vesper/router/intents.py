@@ -1,4 +1,39 @@
-"""Intent YAML schema, startup loader, and strict validator (Phase 2 Guide §3.1)."""
+"""Intent YAML schema, start-up loader, and strict validator.
+
+Layer:
+    Router / Configuration. Loads `intents/*.yaml` (excluding `prompts.yaml`
+    and files disabled by feature flags) and validates every intent against
+    `Registry` and `SlotRegistry` at daemon start-up.
+
+Boundaries:
+    - Validation and compilation only; never routes live utterances.
+    - `intents/*.yaml` files are runtime data.
+
+Feature flags:
+    - Callers pass `skip_files` built from `SYSTEM_HANDLER_INTENT_FILES`,
+      `WINDOW_INTENT_FILES`, `FILE_INTENT_FILES`, `SCHEDULER_INTENT_FILES`,
+      and `COMMAND_SESSION_INTENT_FILES` when the corresponding `[features]`
+      flag is off.
+
+Concurrency:
+    - Runs synchronously once during daemon start-up.
+
+Invariants:
+    - Every intent must have a unique ID, valid risk matching its registered
+      handler's risk, at least `MIN_EXAMPLES = 3` examples, known slot types,
+      declared `{slot}` placeholders, and no duplicate examples across
+      different intents.
+
+Failure modes:
+    - Any schema, handler, risk, slot, or duplicate-example violation raises
+      `ValueError`, `TypeError`, or `FileNotFoundError` at start-up.
+
+Side effects:
+    - Reads `intents/*.yaml` files from disk.
+
+References:
+    - Phase 2 Guide v2.0.6 (§3.1).
+"""
 
 import re
 from dataclasses import dataclass
@@ -35,6 +70,8 @@ MIN_EXAMPLES = 3
 
 
 class SlotConfig(BaseModel):
+    """Pydantic schema for one slot entry in an intent YAML file."""
+
     model_config = ConfigDict(populate_by_name=True)
 
     type: str
@@ -43,6 +80,7 @@ class SlotConfig(BaseModel):
     source: str | None = Field(default=None, alias="from")
 
     def to_spec(self) -> SlotSpec:
+        """Convert this YAML slot configuration into a runtime `SlotSpec`."""
         return SlotSpec(
             type=self.type,
             values=list(self.values),
@@ -52,6 +90,8 @@ class SlotConfig(BaseModel):
 
 
 class IntentDef(BaseModel):
+    """Validated Pydantic representation of one intent entry in `intents/*.yaml`."""
+
     id: str
     handler: str
     risk: str
@@ -63,6 +103,8 @@ class IntentDef(BaseModel):
 
 @dataclass
 class CompiledExample:
+    """Single compiled template pattern and its literal specificity length."""
+
     template: str
     pattern: re.Pattern[str]
     literal_len: int
@@ -70,6 +112,8 @@ class CompiledExample:
 
 @dataclass
 class CompiledIntent:
+    """Validated intent paired with its runtime `SlotSpec`s and compiled patterns."""
+
     definition: IntentDef
     slots: dict[str, SlotSpec]
     examples: list[CompiledExample]

@@ -1,4 +1,40 @@
-"""Pluggable slot resolvers for the Tier-1 router (Phase 2 Guide §3.4)."""
+"""Pluggable typed slot resolvers and `SlotRegistry` for the Tier-1 router.
+
+Layer:
+    Router / Slots. Parses raw slot substrings captured by Tier-1 grammar
+    templates into typed values (`number`, `percent`, `duration` in seconds,
+    `ordinal`, `enum`, `text`, `expression`, `url`) or delegates to live
+    entity/window resolvers registered at daemon start-up.
+
+Boundaries:
+    - Resolvers return `Resolved`, `Ambiguous`, or `Unresolved`; they never
+      open user prompts directly (`Tier1Router` handles `Ambiguous`).
+    - `resolve_url` checks URL shape only; URL safety (blocking localhost,
+      IPs, non-http schemes) is enforced by `web.open_url`.
+
+Feature flags:
+    - None for built-in resolvers; entity and window resolvers are added by
+      their respective subsystems.
+
+Concurrency:
+    - `SlotRegistry.resolve()` supports both synchronous and async resolvers
+      on the daemon's `asyncio` event loop.
+
+Invariants:
+    - `resolve_duration()` returns positive durations in **seconds**.
+    - `resolve_expression()` validates syntax via `calc()` so non-math prose
+      falls through as `Unresolved`.
+
+Failure modes:
+    - Unknown slot types or invalid values return `Unresolved(reason)` rather
+      than raising.
+
+Side effects:
+    - None for built-in resolvers.
+
+References:
+    - Phase 2 Guide v2.0.6 (§3.4).
+"""
 
 import re
 from collections.abc import Awaitable, Callable
@@ -8,17 +44,23 @@ from typing import Any
 
 @dataclass
 class Resolved:
+    """Successful slot resolution carrying the typed `value`."""
+
     value: Any
 
 
 @dataclass
 class Ambiguous:
+    """Multiple matching candidates requiring a user `select` prompt."""
+
     candidates: list[dict[str, Any]]
     prompt_text: str = "Which one?"
 
 
 @dataclass
 class Unresolved:
+    """Failed slot resolution with a diagnostic `reason` (causes fall-through)."""
+
     reason: str
 
 
@@ -27,6 +69,8 @@ SlotOutcome = Resolved | Ambiguous | Unresolved
 
 @dataclass
 class SlotSpec:
+    """Runtime slot specification derived from `SlotConfig`."""
+
     type: str
     values: list[str] = field(default_factory=list)
     optional: bool = False
@@ -83,6 +127,7 @@ _UNIT_SECONDS = {
 
 
 def resolve_number(raw: str, _spec: SlotSpec) -> SlotOutcome:
+    """Parse an integer or decimal number string."""
     s = raw.strip()
     if not _NUM_RE.match(s):
         return Unresolved(f"not a number: {raw!r}")
@@ -90,6 +135,7 @@ def resolve_number(raw: str, _spec: SlotSpec) -> SlotOutcome:
 
 
 def resolve_percent(raw: str, _spec: SlotSpec) -> SlotOutcome:
+    """Parse a percentage value (with optional `%` or `"percent"` suffix)."""
     s = raw.strip().lower()
     m = _PERCENT_RE.match(s)
     if not m:
@@ -100,6 +146,7 @@ def resolve_percent(raw: str, _spec: SlotSpec) -> SlotOutcome:
 
 
 def resolve_duration(raw: str, _spec: SlotSpec) -> SlotOutcome:
+    """Parse a spoken duration (e.g. `"5 minutes and a half"`) into seconds."""
     s = raw.strip().lower()
     if not s:
         return Unresolved("empty duration")
@@ -129,6 +176,7 @@ def resolve_duration(raw: str, _spec: SlotSpec) -> SlotOutcome:
 
 
 def resolve_ordinal(raw: str, _spec: SlotSpec) -> SlotOutcome:
+    """Parse a 1-based ordinal (`"second"`, `"#2"`) or `"last"`."""
     s = raw.strip().lower()
     if s in ("last", "the last", "the last one", "last one"):
         return Resolved("last")
@@ -142,6 +190,7 @@ def resolve_ordinal(raw: str, _spec: SlotSpec) -> SlotOutcome:
 
 
 def resolve_enum(raw: str, spec: SlotSpec) -> SlotOutcome:
+    """Match `raw` case-insensitively against `spec.values`."""
     s = raw.strip().lower()
     allowed = {v.lower(): v for v in spec.values}
     if s in allowed:
@@ -150,6 +199,7 @@ def resolve_enum(raw: str, spec: SlotSpec) -> SlotOutcome:
 
 
 def resolve_text(raw: str, _spec: SlotSpec) -> SlotOutcome:
+    """Accept any non-empty trimmed text string."""
     s = raw.strip()
     if not s:
         return Unresolved("empty text")
@@ -195,15 +245,19 @@ class SlotRegistry:
     """Registry mapping slot type names to resolver callables."""
 
     def __init__(self) -> None:
+        """Initialise an empty slot resolver registry."""
         self._resolvers: dict[str, ResolverFn] = {}
 
     def register(self, slot_type: str, fn: ResolverFn) -> None:
+        """Register resolver `fn` for `slot_type`."""
         self._resolvers[slot_type] = fn
 
     def has(self, slot_type: str) -> bool:
+        """Return `True` if a resolver is registered for `slot_type`."""
         return slot_type in self._resolvers
 
     async def resolve(self, raw: str, spec: SlotSpec) -> SlotOutcome:
+        """Resolve `raw` using the resolver registered for `spec.type`."""
         fn = self._resolvers.get(spec.type)
         if fn is None:
             return Unresolved(f"unknown slot type {spec.type!r}")
@@ -214,6 +268,7 @@ class SlotRegistry:
 
 
 def default_slot_registry() -> SlotRegistry:
+    """Build a `SlotRegistry` pre-populated with the 8 built-in typed resolvers."""
     reg = SlotRegistry()
     reg.register("number", resolve_number)
     reg.register("percent", resolve_percent)

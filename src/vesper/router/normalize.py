@@ -1,3 +1,33 @@
+"""Deterministic utterance normalisation for Tier-1 and Tier-2 routing.
+
+Layer:
+    Router / Preprocessing. Lowercases utterances, strips polite fillers and
+    wake-phrase prefixes, normalises punctuation, and converts spoken English
+    number words (`"twenty three"`, `"one hundred five"`) into digits.
+
+Boundaries:
+    - Pure string transformation; no I/O or locale-dependent side effects.
+
+Feature flags:
+    - None.
+
+Concurrency:
+    - Pure synchronous function called per utterance on the `asyncio` event
+      loop.
+
+Invariants:
+    - Preserves characters needed by slots (`:`, `%`, `.`, `'`, `/`).
+
+Failure modes:
+    - None.
+
+Side effects:
+    - None.
+
+References:
+    - Phase 2 Guide v2.0.6 (§3.2).
+"""
+
 import re
 
 _UNITS = {
@@ -82,6 +112,7 @@ def _numbers(tokens: list[str]) -> list[str]:
 
 
 def normalize(text: str) -> str:
+    """Normalise `text` for routing: lowercase, strip fillers, and convert number words to digits."""
     t = text.lower().replace("-", " ")
     t = re.sub(r"[^\w\s:%.'/]", " ", t)
     t = re.sub(r"\s+", " ", t).strip()
