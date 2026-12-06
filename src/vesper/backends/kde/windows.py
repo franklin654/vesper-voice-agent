@@ -1,4 +1,44 @@
-"""KDE Plasma 6 Wayland WindowManager via KWin D-Bus scripting + dbus-fast (Phase 2 Guide §6)."""
+"""KDE Plasma 6 Wayland `WindowManager` via KWin D-Bus scripting and `dbus-fast`.
+
+Layer:
+    Backends / KDE. Implements `WindowManager` by loading short ephemeral
+    KWin JavaScript snippets through `org.kde.KWin /Scripting`, receiving
+    JSON replies on `org.vesper.Bridge /Bridge` (`Reply`), and invoking
+    `org.kde.kglobalaccel /component/kwin` shortcuts for quick tiling.
+
+Boundaries:
+    - Compositor operations only; confirmation for `window.close` and undo
+      snapshots live in `handlers/windows.py` and `Dispatcher`.
+
+Feature flags:
+    - Active on KDE when `features.windows` is enabled.
+
+Concurrency:
+    - Async-only on the daemon's `asyncio` event loop. Lazy D-Bus connection
+      setup is serialised by `self._lock`; concurrent `_run_js()` calls
+      correlate replies via per-request UUID futures.
+
+Invariants:
+    - Always unloads the temporary KWin script and deletes the temporary
+      `.js` file in `finally`.
+    - Enforces `timeout_s` (default `3.0` s) per KWin script round-trip.
+    - Translates `"NOT_FOUND"` KWin replies into `WindowNotFoundError` and
+      out-of-range virtual desktop indices into `ValueError`.
+
+Failure modes:
+    - D-Bus disconnects, KWin script rejection, or timeouts raise
+      `RuntimeError` or `TimeoutError`; `aclose()` disconnects cleanly on
+      daemon shutdown.
+
+Side effects:
+    - Connects to the user session D-Bus, claims `org.vesper.Bridge` (or
+      falls back to its unique bus name), writes/unlinks temporary `.js`
+      files, and mutates KWin window state.
+
+References:
+    - Phase 2 Guide v2.0.6 (§6), ADR 0003 (Follow-up Note: 3–7 ms p95 on
+      Plasma 6 Wayland).
+"""
 
 import asyncio
 import contextlib
@@ -85,6 +125,7 @@ class KWinWindowManager:
     """Production KDE Plasma 6 window manager backed by KWin scripting over D-Bus."""
 
     def __init__(self, *, timeout_s: float = 3.0) -> None:
+        """Initialise the KWin manager with a per-script D-Bus reply `timeout_s` (seconds)."""
         self._timeout_s = timeout_s
         self._bus: MessageBus | None = None
         self._bridge: _BridgeInterface | None = None
@@ -209,6 +250,7 @@ class KWinWindowManager:
         return data
 
     async def list(self) -> list[Win]:
+        """List all normal open KWin windows (excluding special and `skipTaskbar` windows)."""
         body = """
         var active = workspace.activeWindow;
         var activeId = active ? String(active.internalId) : null;
@@ -246,6 +288,7 @@ class KWinWindowManager:
         return [_win_from_dict(item) for item in data.get("windows", [])]
 
     async def active(self) -> Win | None:
+        """Return the currently active KWin window, or `None`."""
         body = """
         var w = workspace.activeWindow;
         if (!w) {
@@ -283,6 +326,7 @@ class KWinWindowManager:
         return _win_from_dict(raw) if raw else None
 
     async def focus(self, win_id: str) -> None:
+        """Unminimise (if needed) and activate `win_id` in KWin."""
         wid = json.dumps(win_id)
         body = f"""
         var list = workspace.windowList();
@@ -298,6 +342,7 @@ class KWinWindowManager:
         await self._run_js(body)
 
     async def close(self, win_id: str) -> None:
+        """Request KWin to close `win_id`."""
         wid = json.dumps(win_id)
         body = f"""
         var list = workspace.windowList();
@@ -319,6 +364,7 @@ class KWinWindowManager:
         maximized: bool | None = None,
         fullscreen: bool | None = None,
     ) -> None:
+        """Apply any non-`None` state flags (`fullscreen`, `maximized`, `minimized`) to `win_id`."""
         wid = json.dumps(win_id)
         min_lit = "null" if minimized is None else ("true" if minimized else "false")
         max_lit = "null" if maximized is None else ("true" if maximized else "false")
@@ -342,6 +388,7 @@ class KWinWindowManager:
         await self._run_js(body)
 
     async def tile(self, win_id: str, side: str) -> None:
+        """Focus `win_id` and invoke KWin's `kglobalaccel` quick-tile shortcut for `side`."""
         norm_side = normalize_tile_side(side)
         shortcut = TILE_SHORTCUTS[norm_side]
         await self.focus(win_id)
@@ -350,6 +397,7 @@ class KWinWindowManager:
         await self._kglobalaccel.call_invoke_shortcut(shortcut)
 
     async def geometry(self, win_id: str) -> Geometry:
+        """Read `frameGeometry` for `win_id` in compositor pixels."""
         wid = json.dumps(win_id)
         body = f"""
         var list = workspace.windowList();
@@ -376,6 +424,7 @@ class KWinWindowManager:
         )
 
     async def set_geometry(self, win_id: str, g: Geometry) -> None:
+        """Set `frameGeometry` on `win_id` in compositor pixels."""
         wid = json.dumps(win_id)
         body = f"""
         var list = workspace.windowList();
@@ -395,6 +444,7 @@ class KWinWindowManager:
         await self._run_js(body)
 
     async def move_to_desktop(self, win_id: str, desktop: int) -> None:
+        """Move `win_id` to 1-based virtual `desktop`, raising `ValueError` if out of range."""
         if desktop < 1:
             raise ValueError("Desktop number must be at least 1")
         wid = json.dumps(win_id)

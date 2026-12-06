@@ -1,4 +1,34 @@
-"""MPRIS media adapter: `dbus-fast` primary on live desktop, `playerctl` CLI fallback/test path."""
+"""MPRIS2 media controller with `dbus-fast` primary path and `playerctl` fallback.
+
+Layer:
+    Backends / KDE. Implements `MediaController` by targeting the currently
+    `Playing` MPRIS2 player on the session bus, else the last-playing player,
+    else the first listed player.
+
+Boundaries:
+    - Playback control only; local file playback lives in `XdgAppLauncher`.
+
+Feature flags:
+    - Active on KDE when `features.system_handlers` is enabled.
+
+Concurrency:
+    - Async D-Bus (`dbus_fast`) or `playerctl` subprocess calls on the
+      daemon's `asyncio` event loop.
+
+Invariants:
+    - Defaults to D-Bus when `runner is run_cmd`, and to CLI (`playerctl`)
+      when a fake `runner` is injected in tests.
+
+Failure modes:
+    - Raises `RuntimeError("No media player is running.")` when no MPRIS2
+      player is active.
+
+Side effects:
+    - Sends `org.mpris.MediaPlayer2.Player` D-Bus calls or runs `playerctl`.
+
+References:
+    - Phase 2 Guide v2.0.6 (§5.3).
+"""
 
 import logging
 
@@ -25,6 +55,7 @@ class MprisMedia:
     """Controls MPRIS2 players: picks Playing, else last Playing, else first listed."""
 
     def __init__(self, runner: Runner = run_cmd, *, prefer_dbus: bool | None = None):
+        """Initialise the MPRIS adapter with optional `runner` and `prefer_dbus` override."""
         self.runner = runner
         # Default to D-Bus on live runner, CLI runner when a fake runner is injected in tests.
         self._prefer_dbus = (runner is run_cmd) if prefer_dbus is None else prefer_dbus
@@ -113,19 +144,25 @@ class MprisMedia:
         return "player"
 
     async def play(self) -> str:
+        """Start or resume playback on the selected MPRIS2 player."""
         return await self._act("play")
 
     async def pause(self) -> str:
+        """Pause playback on the selected MPRIS2 player."""
         return await self._act("pause")
 
     async def play_pause(self) -> str:
+        """Toggle play/pause on the selected MPRIS2 player."""
         return await self._act("play_pause")
 
     async def next(self) -> str:
+        """Skip to the next track on the selected MPRIS2 player."""
         return await self._act("next")
 
     async def previous(self) -> str:
+        """Return to the previous track on the selected MPRIS2 player."""
         return await self._act("previous")
 
     async def stop(self) -> str:
+        """Stop playback on the selected MPRIS2 player."""
         return await self._act("stop")

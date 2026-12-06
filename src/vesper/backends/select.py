@@ -1,4 +1,33 @@
-"""Desktop environment detection and backend selection (Phase 2 Guide §5.1)."""
+"""Desktop-environment detection and `Backends` factory.
+
+Layer:
+    Backends / Selection. Resolves the active Linux desktop from
+    `desktop.override` or `XDG_CURRENT_DESKTOP` and returns the matching
+    `Backends` bundle.
+
+Boundaries:
+    - Imports concrete desktop packages lazily (`from .kde import ...`) so
+      non-KDE environments never pull in KDE adapters unnecessarily.
+
+Feature flags:
+    - Respects `cfg.desktop.override`.
+
+Concurrency:
+    - Called synchronously once during daemon or eval start-up.
+
+Invariants:
+    - Only `"kde"` (including `"plasma"`) returns populated adapters; any
+      other desktop returns `Backends(desktop=...)` with all adapters `None`.
+
+Failure modes:
+    - None; unknown desktops degrade gracefully via `Registry.apply_backend()`.
+
+Side effects:
+    - Reads `XDG_CURRENT_DESKTOP` and, on KDE, probes `/sys/class/backlight`.
+
+References:
+    - Phase 2 Guide v2.0.6 (§5.1).
+"""
 
 import os
 
