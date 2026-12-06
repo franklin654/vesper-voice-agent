@@ -1,4 +1,43 @@
-"""Local closed-grammar recognizer (Vosk), phrase builder, and offline Whisper recognizer (Phase 2 Guide §10.2)."""
+"""Local closed-grammar recognizer (Vosk), phrase builder, and offline Whisper recognizer.
+
+Layer:
+    STT / Local Recognition. Builds the capped closed-grammar phrase list from
+    Tier-1 intent templates and `EntityStore` names (`build_phrases`,
+    `PhraseGrammarManager`), evaluates strict local acceptance
+    (`evaluate_local_result`), and wraps Vosk (`VoskCommandRecognizer`) and
+    `faster-whisper` (`OfflineOpenRecognizer`).
+
+Boundaries:
+    - Never rebuilds the phrase grammar mid-turn (`PhraseGrammarManager`
+      defers rebuilds while `_in_turn` is `True`).
+    - Never accepts `[unk]`, sub-floor word confidence, or non-Tier-1 text as
+      a local hit.
+
+Feature flags:
+    - Gated by `features.local_stt`; configured via `[stt]` (`vosk_model`,
+      `whisper_model`, `whisper_dir`, `confidence_floor`, `max_phrases`).
+
+Concurrency:
+    - CPU-bound Vosk and `faster-whisper` calls run on dedicated 1-thread
+      executors (`local_stt_pool`, `whisper_pool`) off the `asyncio` loop.
+
+Invariants:
+    - `build_phrases()` always appends `UNK_TOKEN = "[unk]"` within
+      `max_phrases` (default `800`).
+    - Grammar rebuilds are debounced by `DEFAULT_REBUILD_DEBOUNCE_S = 60.0` s.
+
+Failure modes:
+    - Missing Vosk model raises `FileNotFoundError` at construction.
+    - Missing `faster-whisper` model returns
+      `SttResult(None, "offline_unavailable", source="offline")`.
+
+Side effects:
+    - Loads Vosk and `faster-whisper` models from disk (or downloads Whisper
+      weights if absent).
+
+References:
+    - Phase 2 Guide v2.0.6 (§10.2), ADR 0006 (Part 2).
+"""
 
 import asyncio
 import hashlib
@@ -201,6 +240,7 @@ class PhraseGrammarManager:
         debounce_s: float = DEFAULT_REBUILD_DEBOUNCE_S,
         clock: Callable[[], float] | None = None,
     ) -> None:
+        """Initialise the grammar manager and perform an initial phrase build."""
         self._intents = list(intents)
         self._entity_names = entity_names
         self._max_phrases = max_phrases
@@ -216,23 +256,28 @@ class PhraseGrammarManager:
 
     @property
     def phrases(self) -> list[str]:
+        """Return a copy of the current closed-grammar phrase list."""
         return list(self._phrases)
 
     @property
     def last_rebuild_ms(self) -> float:
+        """Return duration of the most recent phrase rebuild in milliseconds."""
         return self._last_rebuild_ms
 
     def set_in_turn(self, active: bool) -> None:
+        """Mark whether an utterance is active; flushes deferred rebuilds when `active=False`."""
         self._in_turn = active
         if not active and self._dirty:
             self.maybe_rebuild()
 
     def mark_dirty(self) -> None:
+        """Flag that entity names changed and rebuild if idle and outside debounce window."""
         self._dirty = True
         if not self._in_turn:
             self.maybe_rebuild()
 
     def maybe_rebuild(self) -> bool:
+        """Rebuild phrases if not in a turn and `debounce_s` has elapsed since last rebuild."""
         if self._in_turn:
             self._dirty = True
             return False
@@ -243,6 +288,7 @@ class PhraseGrammarManager:
         return self.rebuild(force=False)
 
     def rebuild(self, *, force: bool = False) -> bool:
+        """Recompute phrases and swap them in if the SHA-256 digest changed (or `force=True`)."""
         t0 = time.perf_counter()
         new_phrases = build_phrases(
             self._intents,
@@ -262,12 +308,16 @@ class PhraseGrammarManager:
 
 @dataclass(frozen=True)
 class WordConfidence:
+    """Single recognised word and its Vosk confidence score in `[0.0, 1.0]`."""
+
     word: str
     conf: float
 
 
 @dataclass(frozen=True)
 class LocalDecision:
+    """Acceptance decision returned by `evaluate_local_result()`."""
+
     accepted: bool
     text: str | None
     raw_text: str
@@ -317,12 +367,23 @@ async def evaluate_local_result(
 
 
 class LocalCommandSession(Protocol):
-    def accept_pcm(self, pcm_bytes: bytes) -> str: ...
-    def finalize(self) -> tuple[str, list[WordConfidence]]: ...
+    """Per-utterance streaming interface for a local closed-grammar recognizer."""
+
+    def accept_pcm(self, pcm_bytes: bytes) -> str:
+        """Feed 16 kHz int16 PCM bytes and return the latest partial hypothesis."""
+        ...
+
+    def finalize(self) -> tuple[str, list[WordConfidence]]:
+        """Finalise the utterance and return `(text, word_confidences)`."""
+        ...
 
 
 class LocalCommandRecognizer(Protocol):
-    def start_session(self) -> LocalCommandSession: ...
+    """Factory protocol creating per-utterance `LocalCommandSession` instances."""
+
+    def start_session(self) -> LocalCommandSession:
+        """Create a fresh recognizer session with the current phrase grammar."""
+        ...
 
 
 class _VoskSession:
@@ -354,6 +415,7 @@ class VoskCommandRecognizer:
         *,
         sample_rate: int = 16000,
     ) -> None:
+        """Load a Vosk model from `model_dir` bound to `grammar` at `sample_rate` Hz."""
         import vosk
 
         vosk.SetLogLevel(-1)
@@ -366,6 +428,7 @@ class VoskCommandRecognizer:
         self._sample_rate = sample_rate
 
     def start_session(self) -> _VoskSession:
+        """Create a `KaldiRecognizer` constrained to `self._grammar.phrases` with word scores."""
         phrases_json = json.dumps(self._grammar.phrases)
         rec = self._vosk.KaldiRecognizer(self._model, self._sample_rate, phrases_json)
         rec.SetWords(True)
@@ -373,7 +436,11 @@ class VoskCommandRecognizer:
 
 
 class OpenRecognizer(Protocol):
-    async def transcribe_pcm(self, pcm_bytes: bytes) -> SttResult: ...
+    """Protocol for offline open-vocabulary transcription of buffered PCM."""
+
+    async def transcribe_pcm(self, pcm_bytes: bytes) -> SttResult:
+        """Transcribe a complete 16 kHz mono int16 PCM buffer."""
+        ...
 
 
 class OfflineOpenRecognizer:
@@ -387,6 +454,7 @@ class OfflineOpenRecognizer:
         compute_type: str = "int8",
         cpu_threads: int = 2,
     ) -> None:
+        """Configure lazy `faster-whisper` loading on CPU (`int8`, `cpu_threads=2`)."""
         self.model_size_or_path = model_size_or_path
         self.download_root = (
             str(Path(download_root).expanduser()) if download_root is not None else None
@@ -438,6 +506,7 @@ class OfflineOpenRecognizer:
         )
 
     async def transcribe_pcm(self, pcm_bytes: bytes) -> SttResult:
+        """Transcribe 16 kHz mono int16 `pcm_bytes` on `whisper_pool`."""
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(
             whisper_pool, lambda: self._transcribe_sync(pcm_bytes)

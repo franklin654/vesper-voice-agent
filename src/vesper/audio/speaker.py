@@ -1,10 +1,45 @@
-"""Local ONNX speaker verification (Step 12.2 spike, gated behind features.speaker_verify).
+"""Local ONNX speaker verification (`SpeakerVerifier`) gated behind `features.speaker_verify`.
 
-Biometric privacy rules (Phase 2 Guide §12.2):
-- Store ONLY the averaged, L2-normalized speaker embedding in a 0600 file readable only by you.
-- Never log embeddings or raw audio, and never send biometric data off-device.
-- Note: speaker embeddings verify voice similarity, NOT liveness; a played-back recording of the
-  enrolled speaker's voice is not stopped by this check.
+Layer:
+    Audio / Biometric Security (Step 12.2 spike). Extracts Kaldi-compatible
+    80-dim log-mel filterbank features (`extract_fbank`), computes L2-normalised
+    speaker embeddings via ONNX Runtime (`ort_options()`), and verifies voice
+    turns before destructive handlers when enabled in `Dispatcher`.
+
+Boundaries:
+    - Biometric privacy: stores ONLY the averaged L2-normalised embedding in
+      a `0600` `.npz` file (`speaker.voiceprint_path`); never stores raw
+      enrollment audio, never logs embeddings or PCM, and never sends
+      biometric data off-device.
+    - Anti-spoofing limitation: verifies vocal-tract similarity, NOT liveness;
+      a playback recording is not stopped and this never replaces explicit
+      destructive confirmation.
+
+Feature flags:
+    - Gated by `features.speaker_verify` (default `False` pending real-voice
+      EER calibration on dev PC; ADR 0005).
+
+Concurrency:
+    - `verify_turn()` offloads CPU ONNX inference via `asyncio.to_thread` so
+      it never blocks the daemon's `asyncio` event loop.
+
+Invariants:
+    - Uses `ort_options()` (`intra_op=1`, `inter_op=1`, spinning off) for
+      zero idle CPU.
+    - Fail-closed on voice turns when enabled: missing audio, audio shorter
+      than `speaker.min_audio_s` (`1.0` s), or no enrolled voiceprint returns
+      `False`. Typed turns bypass verification (`True`).
+
+Failure modes:
+    - Model-name mismatch between stored voiceprint and active ONNX model
+      ignores the stale voiceprint (`reason="not_enrolled"`).
+
+Side effects:
+    - Reads/writes `0600` voiceprint `.npz` file on disk and loads the ONNX
+      model on CPU.
+
+References:
+    - Phase 2 Guide v2.0.6 (§12.2), ADR 0005.
 """
 
 from __future__ import annotations
@@ -145,6 +180,8 @@ def delete_voiceprint(path: Path) -> bool:
 
 @dataclass(frozen=True)
 class VerifyResult:
+    """Outcome of `SpeakerVerifier.verify_pcm()` (`reason`: `"ok"`, `"below_threshold"`, `"not_enrolled"`, `"audio_too_short"`)."""
+
     ok: bool
     score: float
     threshold: float
@@ -163,6 +200,7 @@ class SpeakerVerifier:
         min_audio_s: float = 1.0,
         sample_rate: int = DEFAULT_SAMPLE_RATE,
     ) -> None:
+        """Load the speaker-embedding ONNX model using `ort_options()` (`min_audio_s` in seconds)."""
         self.model_path = Path(model_path).expanduser()
         self.voiceprint_path = Path(voiceprint_path).expanduser()
         self.threshold = float(threshold)
@@ -233,6 +271,7 @@ class SpeakerVerifier:
         return target
 
     def load_voiceprint(self) -> np.ndarray | None:
+        """Load the stored L2-normalised voiceprint embedding, or `None` if absent or mismatched."""
         if not self.voiceprint_path.exists():
             return None
         with np.load(self.voiceprint_path, allow_pickle=False) as data:
@@ -246,6 +285,7 @@ class SpeakerVerifier:
             return _l2_normalize(data["embedding"])
 
     def verify_pcm(self, pcm: np.ndarray) -> VerifyResult:
+        """Score 16 kHz mono `pcm` against the enrolled voiceprint via cosine similarity."""
         arr = np.asarray(pcm)
         if arr.size < int(self.min_audio_s * self.sample_rate):
             return VerifyResult(False, 0.0, self.threshold, reason="audio_too_short")

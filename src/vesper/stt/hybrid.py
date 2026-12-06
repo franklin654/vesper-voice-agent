@@ -1,4 +1,43 @@
-"""Hybrid local-first STT: VAD + closed-grammar Vosk -> Sarvam replay -> offline Whisper (Guide §10.3–10.4)."""
+"""Hybrid local-first STT (`HybridStt`): VAD + closed-grammar Vosk -> Sarvam replay -> Whisper.
+
+Layer:
+    STT / Hybrid Orchestration. Implements `Stt` by capturing post-drain
+    frames locally through `Vad` and `LocalCommandRecognizer`, closing the
+    early-opened cloud socket unused on a high-confidence Tier-1 local hit,
+    or replaying buffered frames to `SarvamStt` (or falling back to
+    `OfflineOpenRecognizer` when offline).
+
+Boundaries:
+    - Audio/STT orchestration only; queries `tier1_matches` read-only without
+      executing handlers.
+
+Feature flags:
+    - Gated by `features.local_stt` (default `False` pending audio eval
+      calibration; ADR 0006 Part 2).
+
+Concurrency:
+    - Async on the daemon's `asyncio` event loop; runs Vosk on
+      `local_stt_pool` and `faster-whisper` on `whisper_pool`.
+
+Invariants:
+    - Always closes any unused `EarlyCloudSession` and notifies
+      `on_turn_active(False)` in `finally` (so `PhraseGrammarManager` never
+      rebuilds mid-turn).
+    - Emits `EventType.HEALTH(component="stt", status="degraded"|"ok")` on
+      cloud availability transitions.
+
+Failure modes:
+    - Cloud errors or an open `CircuitBreaker` fall back cleanly to
+      `open_local` (`faster-whisper`), returning `offline_unavailable` if no
+      offline model is loaded.
+
+Side effects:
+    - Opens/closes Sarvam WebSockets, runs local STT/VAD inference, and emits
+      `HEALTH` events.
+
+References:
+    - Phase 2 Guide v2.0.6 (§10.3–§10.4), ADR 0006 (Part 2).
+"""
 
 import asyncio
 import contextlib
@@ -29,6 +68,7 @@ class UtteranceBuffer:
     """Bounded post-drain PCM frame buffer capped at `max_s`."""
 
     def __init__(self, max_s: float = 30.0, frame_ms: float = FRAME_MS) -> None:
+        """Initialise the buffer capped at `max_s` seconds of `frame_ms`-long frames."""
         self.max_s = float(max_s)
         self.frame_ms = float(frame_ms)
         self.max_frames = max(1, int((self.max_s * 1000.0) / self.frame_ms))
@@ -36,19 +76,23 @@ class UtteranceBuffer:
 
     @property
     def at_cap(self) -> bool:
+        """Return `True` once the buffer has reached `max_frames`."""
         return len(self.frames) >= self.max_frames
 
     @property
     def duration_s(self) -> float:
+        """Return buffered audio duration in seconds."""
         return (len(self.frames) * self.frame_ms) / 1000.0
 
     def append(self, frame: Any) -> bool:
+        """Append one PCM frame if below cap; returns `False` when full."""
         if self.at_cap:
             return False
         self.frames.append(_to_pcm_bytes(frame))
         return True
 
     def pcm_bytes(self) -> bytes:
+        """Concatenate all buffered frames into one int16 PCM byte buffer."""
         return b"".join(self.frames)
 
 
@@ -78,6 +122,7 @@ class HybridStt:
         pace_factor: float = 0.0,
         on_turn_active: Callable[[bool], None] | None = None,
     ) -> None:
+        """Initialise `HybridStt` with local VAD/Vosk, optional cloud `SarvamStt`, and offline Whisper."""
         self.cfg = cfg
         self.vad = vad
         self.local = local
@@ -93,9 +138,11 @@ class HybridStt:
 
     @property
     def degraded(self) -> bool:
+        """Return `True` when cloud STT is currently degraded / offline."""
         return self._degraded
 
     def cloud_ok(self) -> bool:
+        """Return `True` if a cloud backend is configured and its circuit breaker allows calls."""
         if self.cloud is None:
             return False
         breaker = getattr(self.cloud, "breaker", None)
@@ -130,6 +177,7 @@ class HybridStt:
         no_speech_s: float | None = None,
         trace: Any = None,
     ) -> SttResult:
+        """Capture an utterance locally first, replaying to cloud or offline Whisper on miss."""
         buf = UtteranceBuffer(max_s=self.cfg.timeouts.hard_cap_s)
         early = self._prepared_early
         self._prepared_early = None

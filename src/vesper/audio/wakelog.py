@@ -1,3 +1,37 @@
+"""Off-audio-path background thread logging wake detections and near-miss clips.
+
+Layer:
+    Audio / Observability. Persists `wake.jsonl` metadata and rolling capped
+    16 kHz mono WAV clips under `wakeword.log_dir` (`~/.local/state/vesper/wake`)
+    without blocking the audio or event-loop paths.
+
+Boundaries:
+    - Disk I/O runs strictly on its own daemon OS thread (`name="wakelog"`);
+      `submit()` and `submit_near_miss()` are non-blocking.
+
+Feature flags:
+    - Configured via `wakeword.save_clips`, `wakeword.log_dir`, and
+      `wakeword.max_clips` (default `300`).
+
+Concurrency:
+    - Dedicated daemon `threading.Thread` fed by a bounded `queue.Queue`
+      (`maxsize=32`); drops excess items cleanly rather than blocking.
+
+Invariants:
+    - Trims `wake/` and `near_miss/` clip directories to at most `keep` WAV
+      files on start-up and after each write.
+
+Failure modes:
+    - Disk write exceptions are logged and swallowed so the logger thread
+      keeps running; full queue increments `self.dropped`.
+
+Side effects:
+    - Creates directories, appends `wake.jsonl`, and writes/prunes WAV files.
+
+References:
+    - Design v2.0.6 (Wake word & diagnostics).
+"""
+
 import json
 import logging
 import queue
@@ -17,6 +51,7 @@ class WakeLogger(threading.Thread):
     """Off-audio-path writer for wake.jsonl records, wake clips, and near-miss clips."""
 
     def __init__(self, log_dir: Path, keep: int = 300, maxsize: int = 32):
+        """Initialise the background writer thread for `log_dir` keeping at most `keep` WAVs per folder."""
         super().__init__(daemon=True, name="wakelog")
         self.dir = Path(log_dir)
         self.keep = keep
@@ -56,6 +91,7 @@ class WakeLogger(threading.Thread):
             self.join(timeout=timeout)
 
     def run(self) -> None:
+        """Drain queued wake/near-miss writes on the background thread until `stop()`."""
         self._trim(self.wake_dir)
         self._trim(self.near_miss_dir)
         while True:

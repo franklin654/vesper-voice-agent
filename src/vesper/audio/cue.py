@@ -1,3 +1,35 @@
+"""Wake chime and command-session tick WAV generation and async playback.
+
+Layer:
+    Audio / Feedback. Synthesises gentle faded sine-wave WAV cues
+    (`generate_cue_wav`, `generate_tick_wav`) and plays them asynchronously
+    via `pw-play`, `paplay`, or `aplay` (`Cue`).
+
+Boundaries:
+    - Audio playback only; callers must `drain()` the audio queue after
+      `Cue.play()` finishes so the chime is never fed to STT.
+
+Feature flags:
+    - Configured via `wakeword.cue_wav` and `wakeword.tick_wav`.
+
+Concurrency:
+    - `Cue.play()` awaits a subprocess on the daemon's `asyncio` event loop
+      with `timeout_s` (default `2.0` s) and kills the player on timeout.
+
+Invariants:
+    - Generated WAVs are 16 kHz mono int16 PCM.
+
+Failure modes:
+    - Missing audio player binary or missing WAV file is a silent no-op.
+
+Side effects:
+    - Writes WAV files on generation; spawns `pw-play`/`paplay`/`aplay` on
+      playback.
+
+References:
+    - Design v2.0.6 (Audio pipeline), Phase 2 Guide v2.0.6 (§11).
+"""
+
 import asyncio
 import math
 import shutil
@@ -54,6 +86,7 @@ class Cue:
     """Plays a short wake chime and waits for it to finish before audio is drained."""
 
     def __init__(self, wav_path: Path | str, timeout_s: float = 2.0):
+        """Initialise the player for `wav_path` with a playback `timeout_s` (seconds)."""
         self.wav_path = Path(wav_path)
         self.timeout_s = timeout_s
         self.player = (
@@ -61,6 +94,7 @@ class Cue:
         )
 
     async def play(self) -> None:
+        """Play `wav_path` and wait until completion (or kill after `timeout_s`)."""
         if not self.player or not self.wav_path.exists():
             return
         proc = await asyncio.create_subprocess_exec(

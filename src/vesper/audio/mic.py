@@ -1,3 +1,39 @@
+"""Always-on microphone capture thread (`MicThread`) backed by `PvRecorder`.
+
+Layer:
+    Audio / Capture. Starts `PvRecorder` once (16 kHz mono int16, 1280
+    samples / 80 ms) and reads frames continuously until daemon shutdown,
+    feeding a 13-frame (~1 s) pre-roll ring buffer (for push-to-talk / hotkey
+    only) and scheduling delivery onto the daemon's `asyncio` event loop.
+
+Boundaries:
+    - Capture only; never runs wake-word scoring, VAD, or STT on the mic
+      thread.
+
+Feature flags:
+    - Configured via `device_index` (`-1` = system default).
+
+Concurrency:
+    - Dedicated daemon OS thread (`name="mic"`). Crosses to the `asyncio`
+      event loop strictly via `loop.call_soon_threadsafe`.
+
+Invariants:
+    - Starts `PvRecorder` once and never restarts between turns; stops and
+      deletes the recorder cleanly in `finally` on shutdown.
+    - Never blocks on a full queue (drops oldest frame when fed directly to a
+      queue or via `FrameHub.publish`).
+
+Failure modes:
+    - Device unplug or driver exceptions are logged and forwarded to
+      `on_failure` on the event loop.
+
+Side effects:
+    - Opens the system microphone audio input device via `PvRecorder`.
+
+References:
+    - Design v2.0.6 (Audio pipeline), Implementation Plan v2.0.6.
+"""
+
 import asyncio
 import collections
 import contextlib
@@ -52,6 +88,7 @@ class MicThread(threading.Thread):
         self._dropped = 0
 
     def run(self):
+        """Continuously read 80 ms PCM frames until `stop_event` is set, cleaning up `PvRecorder` in `finally`."""
         rec = None
         try:
             rec = PvRecorder(
@@ -84,4 +121,5 @@ class MicThread(threading.Thread):
         self.queue.put_nowait(frame)
 
     def preroll(self) -> list[list[int]]:
+        """Return a snapshot of the 13-frame (~1 s) pre-roll ring buffer (PTT/hotkey only)."""
         return list(self.ring)

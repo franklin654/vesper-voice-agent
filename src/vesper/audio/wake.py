@@ -1,3 +1,44 @@
+"""Always-on wake-word consumer (`"hey vesper"`) with skip-to-newest and adaptive stride.
+
+Layer:
+    Audio / Wake Word. Consumes 80 ms PCM frames from `FrameHub` while
+    `StateMachine` is `IDLE`, maintains a 25-frame (2.0 s) rolling window,
+    and runs `livekit-wakeword` ONNX inference on the dedicated 1-thread
+    `predict_pool` executor.
+
+Boundaries:
+    - Scoring and trigger notification only; never transitions `StateMachine`
+      or opens STT directly (delegates via `on_wake` callback).
+
+Feature flags:
+    - Configured via `[wakeword]` (`model`, `threshold`, `debounce_s`,
+      `slow_ms`, `fast_ms`, `near_miss_threshold`, `near_miss_interval_s`).
+
+Concurrency:
+    - `wake_consumer` runs as an `asyncio` task on the daemon's event loop,
+      offloading `model.predict(buf)` to `predict_pool` (`max_workers=1`).
+
+Invariants:
+    - `RESULT_KEY = "hey_vesper"` is the single constant for the model output
+      key; `WINDOW_FRAMES = 25` (2.0 s at 80 ms/frame).
+    - Uses `ort_options()` (`intra_op=1`, `inter_op=1`, spinning off).
+    - Skips stale queued frames (scoring only the newest window) and adapts
+      stride between `1` and `2` using `wakeword.slow_ms` / `fast_ms` (ms).
+    - Discards detections if state left `IDLE` while `predict()` was running.
+    - Callers must call `drain()` before resuming consumption after cues,
+      turns, or TTS, and before returning to `IDLE`.
+
+Failure modes:
+    - Model loading raises `FileNotFoundError` / `RuntimeError` at start-up.
+
+Side effects:
+    - Loads the ONNX wake-word model on CPU and invokes `on_wake` /
+      `on_near_miss` callbacks.
+
+References:
+    - Design v2.0.6 (Wake word), `docs/phase1-report.md`.
+"""
+
 import asyncio
 import logging
 import time
@@ -25,6 +66,7 @@ def _onnx_session_options():
 
 
 def load_model(path: Path):
+    """Load a `livekit-wakeword` ONNX `WakeWordModel` from `path` with `ort_options()`."""
     from livekit.wakeword import (
         WakeWordModel,  # verify the import path against the installed package
     )
@@ -42,6 +84,7 @@ class WakeStats:
     """Read by the wake logger and the latency baseline."""
 
     def __init__(self):
+        """Initialise running stride (`1`), EMA latency (`40.0` ms), and frame counters."""
         self.stride, self.avg_ms, self.skipped, self.scored = 1, 40.0, 0, 0
 
 
@@ -55,6 +98,7 @@ async def wake_consumer(
     *,
     on_near_miss: Callable[[float, np.ndarray], Any] | None = None,
 ):
+    """Consume `queue` frames while `IDLE`, scoring the 2.0 s window on `predict_pool`."""
     stats = stats or WakeStats()
     loop = asyncio.get_running_loop()
     window: deque[np.ndarray] = deque(maxlen=WINDOW_FRAMES)
@@ -108,8 +152,11 @@ async def wake_consumer(
 
 
 def drain(queue, window=None):
-    """Flush stale audio. Call after the wake cue, after the agent returns,
-    after any answer, and always before the state goes back to IDLE."""
+    """Flush stale audio from `queue` and optional rolling `window`.
+
+    Call after the wake cue, after the agent returns, after any answer, and
+    always before the state returns to `IDLE`.
+    """
     while not queue.empty():
         queue.get_nowait()
     if window is not None:

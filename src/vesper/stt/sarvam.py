@@ -1,4 +1,41 @@
-"""Sarvam realtime streaming STT with early open, burst/paced replay, and reconnect-and-replay (Guide §10.3)."""
+"""Sarvam AI realtime streaming STT client with early open, replay, and keepalive pings.
+
+Layer:
+    STT / Cloud. Opens one translate-mode realtime WebSocket per utterance
+    (`saaras:v4`, `language_code="auto"`, `encoding="linear16"`, 16 kHz),
+    wrapped by `CircuitBreaker` (`3` failures -> `60` s cool-off).
+
+Boundaries:
+    - Cloud STT transport only; API key is fetched via `get_secret("sarvam")`.
+
+Feature flags:
+    - Default STT backend when `features.local_stt` is `False`; serves as the
+      cloud replay backend under `HybridStt` when `features.local_stt` is `True`.
+
+Concurrency:
+    - Async-only on the daemon's `asyncio` event loop. Spawns three sibling
+      tasks (`sender`, 5 s `pinger`, `receiver`) and always cancels and
+      gathers all three together in `finally` so no orphan tasks leak.
+
+Invariants:
+    - Sends a `RealtimePing` every 5 s to prevent Sarvam's 60 s idle close
+      (code 1008).
+    - Respects `timeouts.no_speech_s` (8 s), `timeouts.follow_up_s` (15 s when
+      passed via `no_speech_s`), and `timeouts.hard_cap_s` (30 s).
+    - Performs at most one reconnect-and-replay if the socket drops
+      mid-utterance while below `hard_cap_s`.
+
+Failure modes:
+    - Exceptions increment `CircuitBreaker` and return
+      `SttResult(None, "error", source="cloud")`.
+
+Side effects:
+    - Opens outbound WSS connections to Sarvam AI and reads the `"sarvam"`
+      secret from env/keyring.
+
+References:
+    - Design v2.0.6 (STT), Phase 2 Guide v2.0.6 (§10.3).
+"""
 
 import array
 import asyncio
@@ -34,6 +71,7 @@ def _to_pcm_bytes(frame: bytes | bytearray | memoryview | Sequence[int]) -> byte
 
 
 def b64(pcm: bytes | bytearray | memoryview | Sequence[int]) -> str:
+    """Base64-encode a 16 kHz int16 PCM frame for Sarvam `RealtimeAudioInput`."""
     return base64.b64encode(_to_pcm_bytes(pcm)).decode("utf-8")
 
 
@@ -41,12 +79,14 @@ class EarlyCloudSession:
     """An already-opened Sarvam WebSocket kept alive with 5 s pings and zero audio sent."""
 
     def __init__(self, cm: Any, ws: Any, pinger: asyncio.Task[None]) -> None:
+        """Wrap an entered WebSocket context manager and its 5 s keepalive `pinger` task."""
         self._cm = cm
         self.ws = ws
         self.pinger = pinger
         self._closed = False
 
     async def close(self) -> None:
+        """Idempotently cancel the keepalive pinger and close the WebSocket."""
         if self._closed:
             return
         self._closed = True
@@ -58,6 +98,8 @@ class EarlyCloudSession:
 
 
 class SarvamStt:
+    """Realtime streaming Sarvam AI `Stt` client with circuit breaker and replay support."""
+
     def __init__(
         self,
         cfg: Config,
@@ -65,6 +107,7 @@ class SarvamStt:
         *,
         client: Any = None,
     ):
+        """Initialise the Sarvam client (reading `"sarvam"` secret unless `client` is injected)."""
         self.cfg = cfg
         self.client = (
             client

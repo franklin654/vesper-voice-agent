@@ -1,4 +1,36 @@
-"""Voice Activity Detection (WebRTC VAD + Silero ONNX VAD) for 80 ms 16 kHz frames (Phase 2 Guide §10.1)."""
+"""Voice Activity Detection (`WebRtcVad`, `SileroVad`, `EnergyVad`) for 80 ms 16 kHz frames.
+
+Layer:
+    STT / VAD. Detects debounced `speech_start` and `speech_end` transitions
+    with configurable `hangover_ms` (default `300.0` ms, configured via
+    `stt.hangover_ms`) for `HybridStt` and `CommandSession`.
+
+Boundaries:
+    - Frame-level speech endpointing only; performs no transcription or audio
+      capture.
+
+Feature flags:
+    - Selected via `stt.vad` (`"silero"` or `"webrtc"`) when
+      `features.local_stt` is enabled.
+
+Concurrency:
+    - Synchronous `feed()` called per 80 ms frame on the `asyncio` event loop
+      (<0.35 ms p95 for Silero, <0.02 ms p95 for WebRTC; ADR 0006 Part 2).
+
+Invariants:
+    - `SileroVad` uses `ort_options()` (single thread, spinning off) and
+      auto-detects Silero v4 (`h`/`c`) vs v5 (`state` + 64-sample context).
+    - Always call `reset()` between utterances.
+
+Failure modes:
+    - `SileroVad` raises `FileNotFoundError` if `model_path` is missing.
+
+Side effects:
+    - `SileroVad` loads the ONNX model file on CPU.
+
+References:
+    - Phase 2 Guide v2.0.6 (§10.1), ADR 0006 (Part 2).
+"""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,15 +45,24 @@ SAMPLE_RATE = 16000
 
 @dataclass(frozen=True)
 class VadEvent:
+    """Speech boundary event (`speech_start` or `speech_end`) with cumulative sample offset."""
+
     kind: Literal["speech_start", "speech_end"]
     sample_offset: int = 0
 
 
 class Vad(Protocol):
+    """Protocol for stateful 16 kHz PCM Voice Activity Detectors."""
+
     hangover_ms: float
 
-    def feed(self, frame: np.ndarray) -> list[VadEvent]: ...
-    def reset(self) -> None: ...
+    def feed(self, frame: np.ndarray) -> list[VadEvent]:
+        """Process one int16 PCM frame (typically 80 ms / 1280 samples) and emit VAD events."""
+        ...
+
+    def reset(self) -> None:
+        """Reset internal buffers and hysteresis state before a new utterance."""
+        ...
 
 
 def _to_int16_1d(frame: np.ndarray | bytes | bytearray | memoryview) -> np.ndarray:
@@ -87,6 +128,7 @@ class WebRtcVad:
         hangover_ms: float = 300.0,
         min_speech_ms: float = 80.0,
     ) -> None:
+        """Initialise WebRTC VAD with `aggressiveness` (`0`–`3`) and hysteresis (ms)."""
         import webrtcvad
 
         self._vad = webrtcvad.Vad(aggressiveness)
@@ -97,10 +139,12 @@ class WebRtcVad:
         self._buf = np.zeros(0, dtype=np.int16)
 
     def reset(self) -> None:
+        """Clear residual PCM buffer and hysteresis state."""
         self._hyst.reset()
         self._buf = np.zeros(0, dtype=np.int16)
 
     def feed(self, frame: np.ndarray) -> list[VadEvent]:
+        """Feed int16 PCM samples and return any `speech_start`/`speech_end` events."""
         pcm = _to_int16_1d(frame)
         if pcm.size == 0:
             return []
@@ -130,6 +174,11 @@ class SileroVad:
         hangover_ms: float = 300.0,
         min_speech_ms: float = 96.0,
     ) -> None:
+        """Load Silero VAD ONNX model from `model_path` using `ort_options()`.
+
+        Raises:
+            FileNotFoundError: If `model_path` does not exist.
+        """
         from onnxruntime import InferenceSession
 
         p = Path(model_path).expanduser()
@@ -149,6 +198,7 @@ class SileroVad:
         self.reset()
 
     def reset(self) -> None:
+        """Zero Silero RNN state, context window, and hysteresis counters."""
         self._hyst.reset()
         self._buf = np.zeros(0, dtype=np.float32)
         self._context = np.zeros((1, 64), dtype=np.float32)
@@ -173,6 +223,7 @@ class SileroVad:
         return float(np.asarray(out).reshape(-1)[0])
 
     def feed(self, frame: np.ndarray) -> list[VadEvent]:
+        """Feed int16 PCM samples in 512-sample (32 ms) chunks and return VAD events."""
         pcm = _to_int16_1d(frame)
         if pcm.size == 0:
             return []
@@ -202,6 +253,7 @@ class EnergyVad:
         hangover_ms: float = 300.0,
         min_speech_ms: float = 80.0,
     ) -> None:
+        """Initialise RMS-energy VAD with `rms_threshold` and hysteresis timings (ms)."""
         self.rms_threshold = float(rms_threshold)
         self.hangover_ms = float(hangover_ms)
         self._hyst = _VadHysteresis(
@@ -209,9 +261,11 @@ class EnergyVad:
         )
 
     def reset(self) -> None:
+        """Reset hysteresis state."""
         self._hyst.reset()
 
     def feed(self, frame: np.ndarray) -> list[VadEvent]:
+        """Compute frame RMS and emit any `speech_start`/`speech_end` event."""
         pcm = _to_int16_1d(frame)
         if pcm.size == 0:
             return []
