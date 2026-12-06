@@ -1,4 +1,35 @@
-"""Recent items index: ~/.local/share/recently-used.xbel + Vesper's own recent uses."""
+"""Recent items index combining desktop `recently-used.xbel` and Vesper's `recent_uses`.
+
+Layer:
+    Data / Index. Implements `Index` (`kind="recent"`) and supplies the
+    `recent_ids()` recency boost set to `AppIndex`, `FileIndex`, and
+    `MusicIndex`.
+
+Boundaries:
+    - Filters every `file://` XBEL bookmark through `resolve_allowed()` so
+      denied paths never enter the index.
+
+Feature flags:
+    - None; always wired into `EntityStore`.
+
+Concurrency:
+    - XBEL XML parsing runs off the event loop via `asyncio.to_thread`;
+      `recent_uses` reads/writes use `Db.conn` on the `asyncio` event loop.
+
+Invariants:
+    - `record_use()` upserts `recent_uses` in `vesper.db` and updates the
+      in-memory recency set immediately.
+
+Failure modes:
+    - Missing or malformed `recently-used.xbel` is ignored cleanly.
+
+Side effects:
+    - Reads `~/.local/share/recently-used.xbel` and reads/writes
+      `recent_uses` in `vesper.db`.
+
+References:
+    - Phase 2 Guide v2.0.6 (§4.3).
+"""
 
 import asyncio
 import xml.etree.ElementTree as ET
@@ -68,6 +99,7 @@ class RecentIndex:
         deny_names: Sequence[str],
         xbel_path: Path | None = None,
     ):
+        """Initialise the recents index with `db`, path-safety rules, and optional `xbel_path`."""
         self.db = db
         self.roots = list(roots)
         self.deny_paths = list(deny_paths)
@@ -77,9 +109,11 @@ class RecentIndex:
         self._recent_ids: set[str] = set()
 
     def recent_ids(self) -> set[str]:
+        """Return a copy of recently used entity IDs for ranking bonuses."""
         return set(self._recent_ids)
 
     async def record_use(self, entity: Entity) -> None:
+        """Record an entity open/use in `recent_uses` and the in-memory set."""
         now = datetime.now(UTC).isoformat(timespec="seconds")
         await self.db.conn.execute(
             """
@@ -98,6 +132,7 @@ class RecentIndex:
         self._recent_ids.add(entity.id)
 
     async def refresh(self, full: bool = False) -> None:
+        """Reload desktop XBEL entries and the 200 most recent `recent_uses` rows."""
         xbel_items = await asyncio.to_thread(
             _parse_xbel,
             self.xbel_path,
@@ -128,6 +163,7 @@ class RecentIndex:
     async def search(
         self, query: str, *, limit: int = 10, **filters: Any
     ) -> list[Scored]:
+        """Rank recent entities against `query`."""
         return rank_entities(
             query,
             self._entities.values(),
@@ -137,7 +173,9 @@ class RecentIndex:
         )
 
     async def get(self, entity_id: str) -> Entity | None:
+        """Return the recent `Entity` for `entity_id`, or `None`."""
         return self._entities.get(entity_id)
 
     def names(self, limit: int = 200) -> list[str]:
+        """Return up to `limit` recent entity names."""
         return [e.name for e in list(self._entities.values())[:limit]]

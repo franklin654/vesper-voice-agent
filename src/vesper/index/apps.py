@@ -1,4 +1,32 @@
-"""Desktop application index built from XDG `.desktop` files (Phase 2 Guide §4.3)."""
+"""Desktop application index built from XDG, Flatpak, and Snap `.desktop` files.
+
+Layer:
+    Data / Index. Implements `Index` (`kind="app"`) by scanning XDG
+    application directories, filtering `NoDisplay`/`Hidden`/`OnlyShowIn`/
+    `NotShowIn`/`TryExec`, and attaching user-configured `[aliases].apps`.
+
+Boundaries:
+    - Read-only `.desktop` parsing and in-memory ranking; never launches apps.
+
+Feature flags:
+    - Respects `desktop.override` and `aliases.apps`.
+
+Concurrency:
+    - Scans directories off the event loop via `asyncio.to_thread(_scan_apps)`.
+
+Invariants:
+    - Later directories (e.g. `~/.local/share/applications`) override system
+      entries with the same `app:<desktop_id>`.
+
+Failure modes:
+    - Unreadable `.desktop` files or directories are silently skipped.
+
+Side effects:
+    - Reads `.desktop` files and checks `TryExec` executables on `PATH`.
+
+References:
+    - Phase 2 Guide v2.0.6 (§4.3).
+"""
 
 import asyncio
 import locale
@@ -13,6 +41,7 @@ from .ranking import normalize_name, rank_entities
 
 
 def default_app_dirs() -> list[Path]:
+    """Return deduplicated XDG, user, Flatpak, and Snap `.desktop` directories."""
     dirs: list[Path] = []
     xdg = os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share")
     for part in xdg.split(":"):
@@ -38,6 +67,7 @@ def default_app_dirs() -> list[Path]:
 
 
 def current_desktop_tokens(override: str = "") -> set[str]:
+    """Return lowercase desktop tokens from `override` or `XDG_CURRENT_DESKTOP`."""
     raw = override or os.environ.get("XDG_CURRENT_DESKTOP", "")
     return {tok.strip().lower() for tok in raw.split(":") if tok.strip()}
 
@@ -84,6 +114,7 @@ def parse_desktop_file(
     desktop_tokens: set[str],
     lang: str | None = None,
 ) -> Entity | None:
+    """Parse a `.desktop` file into an `app:` `Entity`, or `None` if hidden/ineligible."""
     fields = _parse_desktop_entry(path)
     if not fields:
         return None
@@ -187,6 +218,8 @@ def _scan_apps(
 
 
 class AppIndex:
+    """In-memory desktop application `Index` (`kind="app"`)."""
+
     kind = "app"
 
     def __init__(
@@ -197,6 +230,7 @@ class AppIndex:
         app_aliases: Mapping[str, str] | None = None,
         recent_ids_fn=None,
     ):
+        """Initialise the app index with optional directory, desktop, and alias overrides."""
         self._dirs = list(app_dirs) if app_dirs is not None else default_app_dirs()
         self._desktop_override = desktop_override
         self._app_aliases = dict(app_aliases or {})
@@ -204,6 +238,7 @@ class AppIndex:
         self._entities: dict[str, Entity] = {}
 
     async def refresh(self, full: bool = False) -> None:
+        """Rescan `.desktop` directories on a worker thread."""
         tokens = current_desktop_tokens(self._desktop_override)
         self._entities = await asyncio.to_thread(
             _scan_apps, self._dirs, tokens, self._app_aliases
@@ -212,6 +247,7 @@ class AppIndex:
     async def search(
         self, query: str, *, limit: int = 10, **filters: Any
     ) -> list[Scored]:
+        """Rank indexed apps against `query` using `rank_entities()`."""
         recent_ids = self._recent_ids_fn() if self._recent_ids_fn else None
         return rank_entities(
             query,
@@ -222,9 +258,11 @@ class AppIndex:
         )
 
     async def get(self, entity_id: str) -> Entity | None:
+        """Return the indexed app `Entity` for `entity_id`, or `None`."""
         return self._entities.get(entity_id)
 
     def names(self, limit: int = 200) -> list[str]:
+        """Return up to `limit` unique display names for local STT grammar building."""
         out: list[str] = []
         seen: set[str] = set()
         for ent in self._entities.values():

@@ -1,4 +1,35 @@
-"""Entity name normalization, rapidfuzz scoring, and pick rules (Phase 2 Guide §4.2)."""
+"""Entity name normalisation, `rapidfuzz` scoring, and ambiguity pick rules.
+
+Layer:
+    Data / Index (Ranking). Shared scoring logic for apps, files, music,
+    bookmarks, and recents, including kind-word extension hints (e.g.
+    `"spreadsheet"` -> `.xlsx`, `.ods`, `.csv`) and strict write-safety
+    matching.
+
+Boundaries:
+    - Pure CPU string scoring; no I/O or database access.
+
+Feature flags:
+    - Threshold defaults mirror `files.pick_hi` (`90.0`), `files.pick_margin`
+      (`10.0`), and `files.pick_floor` (`60.0`).
+
+Concurrency:
+    - Pure synchronous helpers called from async index searches.
+
+Invariants:
+    - `pick(..., for_write=True)` requires a unique exact normalised match
+      (`score == 100.0`, runner-up `< 100.0`); any fuzzy match becomes
+      `Ambiguous` so writes never silently target the wrong file.
+
+Failure modes:
+    - Empty queries return `[]` / `Missing()`.
+
+Side effects:
+    - None.
+
+References:
+    - Phase 2 Guide v2.0.6 (§4.2).
+"""
 
 import re
 from collections.abc import Iterable
@@ -117,6 +148,7 @@ def rank_entities(
     recent_ids: set[str] | None = None,
     use_kind_words: bool = True,
 ) -> list[Scored]:
+    """Score and sort `entities` against `query`, returning up to `limit` hits >= `floor`."""
     q_clean, implied_exts = (
         extract_query_and_exts(query)
         if use_kind_words

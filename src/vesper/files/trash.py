@@ -1,4 +1,36 @@
-"""XDG Trash implementation with atomic reservation and reversible restore (Phase 2 Guide §7.2)."""
+"""XDG Trash implementation with atomic `.trashinfo` reservation and reversible restore.
+
+Layer:
+    Data / Files. Implements Freedesktop Trash Specification moves and
+    restores for `handlers/files.py` and `UndoLog`.
+
+Boundaries:
+    - Same-filesystem atomic `os.rename` only; does not permanently delete
+      user files.
+
+Feature flags:
+    - Used by `features.files`.
+
+Concurrency:
+    - Synchronous filesystem operations; callers may invoke on the event loop
+      (fast `os.rename`) or worker thread.
+
+Invariants:
+    - Reserves `<name>.trashinfo` with `O_CREAT | O_EXCL` (mode `0600`) before
+      renaming, cleaning up `.trashinfo` if `os.rename` fails.
+    - `restore_from_trash()` re-validates the original destination via
+      `resolve_allowed()` and refuses if the destination is now occupied.
+
+Failure modes:
+    - Raises `OSError` (including `EXDEV` across filesystems),
+      `FileNotFoundError`, `FileExistsError`, `ValueError`, or `PathDenied`.
+
+Side effects:
+    - Moves files between user directories and `$XDG_DATA_HOME/Trash`.
+
+References:
+    - Phase 2 Guide v2.0.6 (§7.2).
+"""
 
 import os
 from collections.abc import Sequence
@@ -10,6 +42,7 @@ from .safety import resolve_allowed
 
 
 def default_trash_dir() -> Path:
+    """Return the XDG Trash directory (`$XDG_DATA_HOME/Trash` or `~/.local/share/Trash`)."""
     xdg = os.environ.get("XDG_DATA_HOME", "").strip()
     base = Path(xdg).expanduser() if xdg else (Path.home() / ".local" / "share")
     return base / "Trash"

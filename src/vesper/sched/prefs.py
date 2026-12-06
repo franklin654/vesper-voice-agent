@@ -1,4 +1,32 @@
-"""SQLite-backed preference store (Phase 2 Guide §8.1)."""
+"""SQLite-backed user preference store (`preferences` table in `vesper.db`).
+
+Layer:
+    Data / Scheduler. Stores explicit user preferences such as
+    `time_word.morning` (`"08:00"`) populated via `vesperctl` or interactive
+    `ctx.ask()` answers in `handlers/reminders.py`.
+
+Boundaries:
+    - Persistence only; never invents default preference values silently.
+
+Feature flags:
+    - Used by `features.scheduler` and `/prefs` HTTP endpoints in `vesper.api`.
+
+Concurrency:
+    - Async SQLite queries on the daemon's `asyncio` event loop.
+
+Invariants:
+    - `source` must be in `VALID_PREF_SOURCES` (`"user_answer"` or
+      `"settings"`).
+
+Failure modes:
+    - Empty key/value or invalid `source` raises `ValueError`.
+
+Side effects:
+    - Reads/writes the `preferences` table in `vesper.db`.
+
+References:
+    - Phase 2 Guide v2.0.6 (§8.1).
+"""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -11,6 +39,8 @@ VALID_PREF_SOURCES = frozenset({"user_answer", "settings"})
 
 @dataclass(frozen=True)
 class Pref:
+    """Single row from the `preferences` table."""
+
     key: str
     value: str
     source: str
@@ -28,10 +58,12 @@ class Prefs:
     """Stores user-confirmed preferences (e.g. `time_word.morning`) in `vesper.db`."""
 
     def __init__(self, db: Db, clock: Callable[[], datetime] | None = None) -> None:
+        """Initialise the preference store backed by `db` and an optional UTC `clock`."""
         self.db = db
         self.clock = clock
 
     async def get(self, key: str) -> str | None:
+        """Return the stored preference string for `key`, or `None`."""
         async with self.db.conn.execute(
             "SELECT value FROM preferences WHERE key = ?", (key,)
         ) as cur:
@@ -39,6 +71,7 @@ class Prefs:
         return str(row["value"]) if row is not None else None
 
     async def get_entry(self, key: str) -> Pref | None:
+        """Return the full `Pref` record for `key`, or `None`."""
         async with self.db.conn.execute(
             "SELECT key, value, source, updated_at_utc FROM preferences WHERE key = ?",
             (key,),
@@ -54,6 +87,11 @@ class Prefs:
         )
 
     async def set(self, key: str, value: str, source: str) -> Pref:
+        """Upsert `key = value` with validated `source` (`"user_answer"` or `"settings"`).
+
+        Raises:
+            ValueError: If `key`/`value` is blank or `source` is invalid.
+        """
         k = key.strip()
         v = value.strip()
         if not k or not v:
@@ -78,6 +116,7 @@ class Prefs:
         return Pref(key=k, value=v, source=source, updated_at_utc=ts)
 
     async def delete(self, key: str) -> bool:
+        """Delete `key` from `preferences`; returns `True` if a row was removed."""
         cur = await self.db.conn.execute(
             "DELETE FROM preferences WHERE key = ?", (key,)
         )
@@ -85,6 +124,7 @@ class Prefs:
         return cur.rowcount > 0
 
     async def list_all(self) -> list[Pref]:
+        """Return all stored `Pref` entries ordered alphabetically by `key`."""
         async with self.db.conn.execute(
             "SELECT key, value, source, updated_at_utc FROM preferences ORDER BY key ASC"
         ) as cur:
@@ -100,4 +140,5 @@ class Prefs:
         ]
 
     async def as_dict(self) -> dict[str, str]:
+        """Return all preferences as a `{key: value}` mapping."""
         return {p.key: p.value for p in await self.list_all()}

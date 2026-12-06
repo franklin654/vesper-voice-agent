@@ -1,4 +1,37 @@
-"""Background IndexRefresher task (Phase 2 Guide §4.5)."""
+"""Background `IndexRefresher` daemon task keeping entity indexes fresh.
+
+Layer:
+    Data / Index. Joins `daemon/__main__.py`'s `TaskGroup`, waits
+    `startup_delay_s` (default `10.0` s) so start-up stays fast, then
+    refreshes files/music/recents every `file_interval_s` (`300.0` s) and
+    apps/bookmarks every `app_interval_s` (`900.0` s).
+
+Boundaries:
+    - Scheduling and error isolation only; indexing logic lives in
+      `EntityStore` and its child indexes.
+
+Feature flags:
+    - None; always runs inside the daemon.
+
+Concurrency:
+    - Async loop on the daemon's `asyncio` event loop; individual indexes
+      offload disk walks to worker threads.
+
+Invariants:
+    - Never crashes the daemon on an individual index failure; logs the
+      exception, keeps serving previous data, and emits `EventType.HEALTH`.
+
+Failure modes:
+    - Emits `HEALTH(component="index", status="degraded", index=<name>)` on
+      per-index exceptions and `HEALTH(component="index", status="ok")` when
+      all refreshed indexes succeed.
+
+Side effects:
+    - Triggers periodic index refreshes and emits `HEALTH` events.
+
+References:
+    - Phase 2 Guide v2.0.6 (§4.5), ADR 0003.
+"""
 
 import asyncio
 import contextlib
@@ -24,6 +57,7 @@ class IndexRefresher:
         app_interval_s: float = 900.0,
         file_interval_s: float = 300.0,
     ):
+        """Initialise the refresher with delay and refresh intervals (in seconds)."""
         self.store = store
         self.bus = bus
         self.startup_delay_s = startup_delay_s

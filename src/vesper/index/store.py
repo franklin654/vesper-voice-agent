@@ -1,4 +1,37 @@
-"""Unified EntityStore facade and entity slot resolvers (Phase 2 Guide §4)."""
+"""Unified `EntityStore` facade and router entity slot resolvers.
+
+Layer:
+    Data / Index. Aggregates `AppIndex`, `FileIndex`, `MusicIndex`,
+    `BookmarkIndex`, and `RecentIndex`, provides prefix-routed `get()` /
+    `search()` / `pick_entity()`, and registers the `app`, `file`,
+    `file_write`, `folder`, and `track` slot resolvers on `SlotRegistry`.
+
+Boundaries:
+    - Read/resolve facade only; does not execute desktop or file mutations.
+
+Feature flags:
+    - Configured from `Config.files`, `Config.desktop`, and `Config.aliases`.
+
+Concurrency:
+    - Async facade on the daemon's `asyncio` event loop; `names()` is
+      synchronous for local STT grammar building.
+
+Invariants:
+    - `file_write` slot resolution uses `for_write=True` (exact unique match
+      required; any fuzzy match triggers disambiguation).
+    - Checks `WorkingSet` ordinals and pronouns before searching the index
+      for `file` and `folder` slots.
+
+Failure modes:
+    - Unknown entity ID prefixes or unmatched queries return `None` / `[]` /
+      `Unresolved`.
+
+Side effects:
+    - Delegates refreshes to child indexes.
+
+References:
+    - Phase 2 Guide v2.0.6 (§4, §7.4), ADR 0003.
+"""
 
 import os
 from collections.abc import Sequence
@@ -54,6 +87,7 @@ class EntityStore:
         pick_margin: float = 10.0,
         pick_floor: float = 60.0,
     ):
+        """Initialise the store with concrete indexes and `rapidfuzz` pick thresholds."""
         self.apps = apps
         self.files = files
         self.music = music
@@ -65,6 +99,7 @@ class EntityStore:
 
     @classmethod
     def from_config(cls, cfg: Config, db: Db) -> "EntityStore":
+        """Construct a fully wired `EntityStore` from `cfg` and `db`."""
         recents = RecentIndex(
             db,
             roots=cfg.files.allowed_roots,
@@ -104,6 +139,7 @@ class EntityStore:
         )
 
     async def refresh_all(self, *, full: bool = False) -> None:
+        """Refresh all five child indexes sequentially (recents, apps, files, music, bookmarks)."""
         await self.recents.refresh(full=full)
         await self.apps.refresh(full=full)
         await self.files.refresh(full=full)
@@ -111,6 +147,7 @@ class EntityStore:
         await self.bookmarks.refresh(full=full)
 
     async def get(self, entity_id: str) -> Entity | None:
+        """Resolve an entity by its prefixed ID (`app:`, `file:`, `dir:`, `track:`, `bm:`)."""
         if entity_id.startswith("app:"):
             return await self.apps.get(entity_id)
         if entity_id.startswith(("file:", "dir:")):
@@ -127,6 +164,7 @@ class EntityStore:
     async def search(
         self, kind: str, query: str, *, limit: int = 10, **filters: Any
     ) -> list[Scored]:
+        """Search the child index matching `kind` and return ranked `Scored` hits."""
         if kind == "app":
             return await self.apps.search(query, limit=limit, **filters)
         if kind in ("file", "dir", "folder"):
@@ -141,6 +179,7 @@ class EntityStore:
         return []
 
     def names(self, kind: str, limit: int = 200) -> list[str]:
+        """Return up to `limit` cached entity names synchronously for `kind`."""
         if kind == "app":
             return self.apps.names(limit)
         if kind in ("file", "dir", "folder"):
@@ -162,6 +201,7 @@ class EntityStore:
         limit: int = 10,
         **filters: Any,
     ) -> PickOutcome:
+        """Search `kind` for `query` and apply `pick()` disambiguation rules."""
         scored = await self.search(kind, query, limit=limit, **filters)
         return pick(
             scored,

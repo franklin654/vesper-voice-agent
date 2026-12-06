@@ -1,4 +1,35 @@
-"""SQLite-backed scheduler job store with atomic claim & restart reconciliation (Phase 2 Guide §8.4)."""
+"""SQLite-backed scheduler `JobStore` with atomic claim and restart reconciliation.
+
+Layer:
+    Data / Scheduler. Owns CRUD and state transitions on the `jobs` table in
+    `vesper.db` (`armed` -> `in_flight` -> `awaiting_ack` -> `done` /
+    `missed` / `cancelled`).
+
+Boundaries:
+    - SQLite state transitions only; notification delivery lives in
+      `JobRunner`.
+
+Feature flags:
+    - Gated by `features.scheduler`.
+
+Concurrency:
+    - Async SQLite operations on the daemon's `asyncio` event loop.
+    - `CLAIM_SQL` atomically transitions `armed` -> `in_flight` so a second
+      claimer always observes `rowcount == 0`.
+
+Invariants:
+    - All timestamps are normalised to UTC ISO 8601 seconds.
+    - `create()` is idempotent via `idempotency_key` (`INSERT OR IGNORE`).
+
+Failure modes:
+    - Missing or already-transitioned jobs return `False` / `None`.
+
+Side effects:
+    - Reads/writes the `jobs` table in `vesper.db`.
+
+References:
+    - Design v2.0.6 (Scheduler), Phase 2 Guide v2.0.6 (§8.4).
+"""
 
 import hashlib
 import json
@@ -18,6 +49,8 @@ CLAIM_SQL = (
 
 @dataclass(frozen=True)
 class Job:
+    """Immutable view of a scheduled job row from `vesper.db`."""
+
     id: str
     type: str
     status: str
@@ -37,10 +70,12 @@ class Job:
 
     @property
     def text(self) -> str:
+        """Return the user-facing reminder/timer text from `payload`."""
         return str(self.payload.get("text", ""))
 
     @property
     def kind(self) -> str:
+        """Return `"reminder"` or `"timer"` from `payload`."""
         return str(self.payload.get("kind", "reminder"))
 
 
@@ -62,6 +97,7 @@ def _parse_iso(raw: str | None) -> datetime | None:
 
 
 def make_idempotency_key(turn_id: str, text: str, due_at_utc: datetime) -> str:
+    """Compute a deterministic 32-hex SHA-256 idempotency key for a job."""
     body = f"{turn_id}|{text.strip().lower()}|{_iso(due_at_utc)}"
     return hashlib.sha256(body.encode("utf-8")).hexdigest()[:32]
 
@@ -94,10 +130,12 @@ class JobStore:
     """Owns scheduled `jobs` rows in `vesper.db`."""
 
     def __init__(self, db: Db, clock: Callable[[], datetime] | None = None) -> None:
+        """Initialise the job store backed by `db` and an optional UTC `clock`."""
         self.db = db
         self.clock = clock
 
     def now_utc(self) -> datetime:
+        """Return the current UTC datetime (or injected `clock()`)."""
         now = self.clock() if self.clock is not None else datetime.now(UTC)
         return _to_utc(now)
 
@@ -155,6 +193,7 @@ class JobStore:
         return _row_to_job(row), created_new
 
     async def get(self, job_id: str) -> Job | None:
+        """Fetch a single `Job` by `job_id`, or `None` if absent."""
         async with self.db.conn.execute(
             "SELECT * FROM jobs WHERE id = ?", (job_id,)
         ) as cur:
@@ -162,6 +201,7 @@ class JobStore:
         return _row_to_job(row) if row is not None else None
 
     async def list_active(self) -> list[Job]:
+        """Return all `armed`, `in_flight`, and `awaiting_ack` jobs ordered by `due_at_utc`."""
         async with self.db.conn.execute(
             "SELECT * FROM jobs WHERE status IN ('armed', 'in_flight', 'awaiting_ack') "
             "ORDER BY due_at_utc ASC"
@@ -170,6 +210,7 @@ class JobStore:
         return [_row_to_job(r) for r in rows]
 
     async def list_awaiting_ack(self) -> list[Job]:
+        """Return all `awaiting_ack` jobs ordered by `due_at_utc`."""
         async with self.db.conn.execute(
             "SELECT * FROM jobs WHERE status = 'awaiting_ack' ORDER BY due_at_utc ASC"
         ) as cur:
@@ -223,6 +264,7 @@ class JobStore:
     async def mark_awaiting_ack(
         self, job_id: str, now_utc: datetime | None = None
     ) -> Job | None:
+        """Transition `job_id` to `awaiting_ack`, incrementing `notified_count`."""
         now_s = _iso(now_utc or self.now_utc())
         await self.db.conn.execute(
             """
@@ -265,6 +307,7 @@ class JobStore:
         return due_repeats
 
     async def ack(self, job_id: str) -> bool:
+        """Mark `job_id` as `done`; returns `True` if an active row was updated."""
         cur = await self.db.conn.execute(
             "UPDATE jobs SET status = 'done' WHERE id = ? AND status IN ('awaiting_ack', 'in_flight', 'armed')",
             (job_id,),
@@ -273,6 +316,7 @@ class JobStore:
         return cur.rowcount > 0
 
     async def snooze(self, job_id: str, new_due: datetime) -> bool:
+        """Re-arm `job_id` for `new_due` and reset `notified_count`."""
         cur = await self.db.conn.execute(
             """
             UPDATE jobs
@@ -288,6 +332,7 @@ class JobStore:
         return cur.rowcount > 0
 
     async def cancel(self, job_id: str) -> bool:
+        """Mark `job_id` as `cancelled` if `armed` or `awaiting_ack`."""
         cur = await self.db.conn.execute(
             "UPDATE jobs SET status = 'cancelled' WHERE id = ? AND status IN ('armed', 'awaiting_ack')",
             (job_id,),

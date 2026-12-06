@@ -1,4 +1,32 @@
-"""Music (track:) and video library index using mutagen tags (Phase 2 Guide §4.3)."""
+"""Music (`track:`) and video (`file:`) library index using `mutagen` tags.
+
+Layer:
+    Data / Index. Implements `Index` (`kind="track"`) over `files.music_dirs`
+    and `files.video_dirs`, reading audio tags with `mutagen` and falling back
+    to filename stems.
+
+Boundaries:
+    - Read-only library indexing; playback lives in `handlers/system/media.py`.
+
+Feature flags:
+    - Configured via `files.music_dirs` and `files.video_dirs`.
+
+Concurrency:
+    - Directory walk and tag reads run off the event loop via
+      `asyncio.to_thread` at `nice +10` with `time.sleep(0)` yields.
+
+Invariants:
+    - Validates every discovered media file via `resolve_allowed()`.
+
+Failure modes:
+    - Corrupt or unsupported audio tags fall back silently to `path.stem`.
+
+Side effects:
+    - Reads audio/video file metadata under `music_dirs` and `video_dirs`.
+
+References:
+    - Phase 2 Guide v2.0.6 (§4.3).
+"""
 
 import asyncio
 import contextlib
@@ -118,6 +146,7 @@ class MusicIndex:
         deny_names: Sequence[str],
         recent_ids_fn=None,
     ):
+        """Initialise the media index with music/video roots and path-safety lists."""
         self.music_dirs = list(music_dirs)
         self.video_dirs = list(video_dirs)
         self.allowed_roots = list(allowed_roots)
@@ -127,6 +156,7 @@ class MusicIndex:
         self._entities: dict[str, Entity] = {}
 
     async def refresh(self, full: bool = False) -> None:
+        """Rescan `music_dirs` and `video_dirs` on a low-priority worker thread."""
         self._entities = await asyncio.to_thread(
             _scan_media,
             self.music_dirs,
@@ -139,6 +169,7 @@ class MusicIndex:
     async def search(
         self, query: str, *, limit: int = 10, **filters: Any
     ) -> list[Scored]:
+        """Rank indexed tracks/videos against `query` (optionally filtered by `kind`)."""
         kind_filter = filters.get("kind")
         pool = (
             [e for e in self._entities.values() if e.kind == kind_filter]
@@ -151,7 +182,9 @@ class MusicIndex:
         )
 
     async def get(self, entity_id: str) -> Entity | None:
+        """Return the indexed media `Entity` for `entity_id`, or `None`."""
         return self._entities.get(entity_id)
 
     def names(self, limit: int = 200) -> list[str]:
+        """Return up to `limit` track/video display names."""
         return [e.name for e in list(self._entities.values())[:limit]]

@@ -1,4 +1,33 @@
-"""Single source of truth for file path containment and deny rules (Phase 2 Guide §7.1)."""
+"""Single source of truth for file path containment and deny rules.
+
+Layer:
+    Data / Files (Security). Enforces `files.allowed_roots`,
+    `files.deny_paths`, and `files.deny_names` after `os.path.realpath`
+    resolution so symlinks cannot escape allowed roots.
+
+Boundaries:
+    - Validation only; never creates, opens, or mutates files.
+
+Feature flags:
+    - Configured via `[files]` (`allowed_roots`, `deny_paths`, `deny_names`).
+
+Concurrency:
+    - Pure synchronous `realpath` + `fnmatch` checks; safe from any thread.
+
+Invariants:
+    - Always call `resolve_allowed()` at the moment of use, never trusting an
+      indexed path blindly (protects against TOCTOU symlink swaps).
+
+Failure modes:
+    - Raises `PathDenied` when a path is outside `allowed_roots`, inside
+      `deny_paths`, or has any component matching `deny_names`.
+
+Side effects:
+    - Reads filesystem metadata via `os.path.realpath`.
+
+References:
+    - Design v2.0.6 (Files & Safety), Phase 2 Guide v2.0.6 (§7.1), ADR 0003.
+"""
 
 import os
 from collections.abc import Sequence
@@ -11,6 +40,7 @@ class PathDenied(Exception):
 
 
 def is_denied_name(name: str, deny_names: Sequence[str]) -> bool:
+    """Return `True` if filename `name` matches any glob pattern in `deny_names`."""
     return any(fnmatch(name, pat) for pat in deny_names)
 
 

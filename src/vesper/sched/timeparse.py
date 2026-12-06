@@ -1,4 +1,37 @@
-"""Deterministic natural-language time parsing with preference lookup (Phase 2 Guide §8.2)."""
+"""Deterministic natural-language time parsing with `time_word.*` preference lookup.
+
+Layer:
+    Data / Scheduler. Parses ISO 8601 strings, relative durations (`"in 10
+    minutes"`), clock times paired with time words (`"8 in the morning"`),
+    bare time words via `Prefs` (`"tomorrow morning"`), bare hours (`"at 5"`),
+    and general natural dates via `dateparser`.
+
+Boundaries:
+    - Pure parsing logic; never invents default times for unconfigured time
+      words (returns `NeedsPreference` instead so the handler can ask).
+
+Feature flags:
+    - Used by `features.scheduler`.
+
+Concurrency:
+    - Synchronous parsing; `warm_dateparser_in_background()` pre-imports and
+      warms `dateparser` on a daemon thread at start-up to avoid first-turn
+      latency.
+
+Invariants:
+    - Rejects any target time less than `MIN_LEAD_S = 30.0` seconds in the
+      future as `Unparseable("that time has passed")`.
+
+Failure modes:
+    - Returns `NeedsPreference` or `Unparseable` rather than raising on user
+      input errors.
+
+Side effects:
+    - `warm_dateparser_in_background()` spawns a short-lived daemon thread.
+
+References:
+    - Phase 2 Guide v2.0.6 (§8.2).
+"""
 
 import logging
 import re
@@ -74,17 +107,23 @@ _dateparser_warm_ms: float | None = None
 
 @dataclass(frozen=True)
 class Parsed:
+    """Successfully parsed timezone-aware `due_at` datetime."""
+
     due_at: datetime
     raw: str
 
 
 @dataclass(frozen=True)
 class NeedsPreference:
+    """Bare time word (e.g. `"morning"`) that has no saved `time_word.<word>` preference."""
+
     word: str
 
 
 @dataclass(frozen=True)
 class Unparseable:
+    """Failed time parse with a user-facing `reason`."""
+
     reason: str
 
 

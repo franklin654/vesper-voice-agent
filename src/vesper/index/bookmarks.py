@@ -1,4 +1,34 @@
-"""Optional browser bookmark index (off by default; Phase 2 Guide §4.3)."""
+"""Optional Firefox and Chromium browser bookmark index (off by default).
+
+Layer:
+    Data / Index. Implements `Index` (`kind="bookmark"`) when explicitly
+    opted in via `files.bookmarks_enabled = true`.
+
+Boundaries:
+    - Read-only; copies Firefox `places.sqlite` to a temporary file before
+      opening in read-only mode so a live browser lock never fails.
+
+Feature flags:
+    - Gated by `files.bookmarks_enabled` (default `False`).
+
+Concurrency:
+    - Runs filesystem/SQLite reads off the event loop via `asyncio.to_thread`.
+
+Invariants:
+    - Only indexes `http://` and `https://` bookmark URLs.
+    - When `enabled=False`, `refresh()` clears entities and `search()`
+      returns `[]`.
+
+Failure modes:
+    - Missing, locked, or malformed browser files are silently skipped.
+
+Side effects:
+    - Reads browser profile bookmark files and creates a short-lived temp copy
+      for Firefox `places.sqlite`.
+
+References:
+    - Phase 2 Guide v2.0.6 (§4.3).
+"""
 
 import asyncio
 import json
@@ -131,6 +161,8 @@ def _scan_bookmarks(
 
 
 class BookmarkIndex:
+    """In-memory browser bookmark `Index` (`kind="bookmark"`), disabled by default."""
+
     kind = "bookmark"
 
     def __init__(
@@ -140,6 +172,7 @@ class BookmarkIndex:
         firefox_paths: Sequence[Path] | None = None,
         chromium_paths: Sequence[Path] | None = None,
     ):
+        """Initialise the bookmark index (no-op unless `enabled=True`)."""
         self.enabled = enabled
         self._firefox_paths = list(firefox_paths) if firefox_paths is not None else None
         self._chromium_paths = (
@@ -148,6 +181,7 @@ class BookmarkIndex:
         self._entities: dict[str, Entity] = {}
 
     async def refresh(self, full: bool = False) -> None:
+        """Scan Firefox/Chromium bookmarks on a worker thread if `enabled`."""
         if not self.enabled:
             self._entities = {}
             return
@@ -166,6 +200,7 @@ class BookmarkIndex:
     async def search(
         self, query: str, *, limit: int = 10, **filters: Any
     ) -> list[Scored]:
+        """Rank indexed bookmarks against `query` (returns `[]` when disabled)."""
         if not self.enabled:
             return []
         return rank_entities(
@@ -173,7 +208,9 @@ class BookmarkIndex:
         )
 
     async def get(self, entity_id: str) -> Entity | None:
+        """Return the bookmark `Entity` for `entity_id`, or `None`."""
         return self._entities.get(entity_id)
 
     def names(self, limit: int = 200) -> list[str]:
+        """Return up to `limit` bookmark titles."""
         return [e.name for e in list(self._entities.values())[:limit]]

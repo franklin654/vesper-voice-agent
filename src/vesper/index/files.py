@@ -1,4 +1,40 @@
-"""SQLite FTS5 + rapidfuzz file & folder index with incremental mtime refresh (Candidate A)."""
+"""SQLite FTS5 + `rapidfuzz` file and folder index with incremental directory-mtime refresh.
+
+Layer:
+    Data / Index. Implements Candidate A from ADR 0003 (`FileIndex`),
+    indexing `file:` and `dir:` entities under `files.allowed_roots` into
+    `vesper.db` (`entities`, `entities_fts`, `dir_mtimes`).
+
+Boundaries:
+    - Indexing and search only; file handlers must still re-validate every
+      path through `resolve_allowed()` at the moment of use.
+
+Feature flags:
+    - Configured via `[files]` (`allowed_roots`, `deny_paths`, `deny_names`).
+
+Concurrency:
+    - Directory walking runs off the event loop via `asyncio.to_thread` on a
+      low-priority thread (`nice +10`) with `time.sleep(0)` yields between
+      directories so wake-word scoring stays below 25 ms p95 (ADR 0003).
+    - SQLite reads/writes run on the daemon's `asyncio` event loop.
+
+Invariants:
+    - Skips dot-files/directories, `deny_names`, `deny_paths`, and escaping
+      symlinks; never follows directory symlinks into loops.
+    - File handlers call `upsert_path()` / `remove_path()` immediately after
+      mutations so follow-up turns are never stale.
+
+Failure modes:
+    - Unreadable directories are skipped; `upsert_path()` returns `None` for
+      denied or missing paths.
+
+Side effects:
+    - Walks allowed user folders and reads/writes `entities`, `entities_fts`,
+      and `dir_mtimes` in `vesper.db`.
+
+References:
+    - Phase 2 Guide v2.0.6 (§4.4), ADR 0003.
+"""
 
 import asyncio
 import contextlib
@@ -173,6 +209,7 @@ class FileIndex:
         deny_names: Sequence[str],
         recent_ids_fn=None,
     ):
+        """Initialise the file index backed by `db` and path-safety rules."""
         self.db = db
         self.roots = list(roots)
         self.deny_paths = list(deny_paths)
@@ -181,6 +218,7 @@ class FileIndex:
         self._top_names: list[str] = []
 
     async def refresh(self, full: bool = False) -> None:
+        """Scan `roots` incrementally by directory `mtime_ns` (or rebuild when `full=True`)."""
         known: dict[str, int] = {}
         if not full:
             async with self.db.conn.execute(
@@ -318,6 +356,7 @@ class FileIndex:
         return ent
 
     async def remove_path(self, path: str | os.PathLike[str]) -> None:
+        """Remove `path` from `entities` and `entities_fts` immediately after deletion/move."""
         real_str = os.path.realpath(Path(path).expanduser())
         conn = self.db.conn
         await conn.execute(
@@ -330,6 +369,7 @@ class FileIndex:
     async def search(
         self, query: str, *, limit: int = 10, **filters: Any
     ) -> list[Scored]:
+        """Query FTS5 (with bounded fallback scan for typos) and rank via `rank_entities()`."""
         target_kind = filters.get("kind")  # "file" | "dir" | None
         kinds = (target_kind,) if target_kind in ("file", "dir") else ("file", "dir")
         q_clean, _exts = extract_query_and_exts(query)
@@ -372,6 +412,7 @@ class FileIndex:
         )
 
     async def get(self, entity_id: str) -> Entity | None:
+        """Look up a single `file:` or `dir:` entity by `entity_id`, or `None`."""
         async with self.db.conn.execute(
             "SELECT * FROM entities WHERE id = ? AND kind IN ('file', 'dir')",
             (entity_id,),
@@ -400,4 +441,5 @@ class FileIndex:
         self._top_names = names
 
     def names(self, limit: int = 200) -> list[str]:
+        """Return up to `limit` cached normalised names synchronously for STT grammar."""
         return self._top_names[:limit]

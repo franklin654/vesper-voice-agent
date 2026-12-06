@@ -1,4 +1,38 @@
-"""Async scheduler JobRunner task for reminders and timers (Phase 2 Guide §8.4)."""
+"""Async scheduler `JobRunner` task delivering due reminders and timers.
+
+Layer:
+    Data / Scheduler. Runs inside `daemon/__main__.py`'s `TaskGroup`,
+    reconciling overdue jobs on start-up, sleeping until the earliest armed
+    job or unacknowledged repeat, claiming atomically via `JobStore`, and
+    delivering via `EventBus` (`REMINDER_FIRED`) and `notify-send`.
+
+Boundaries:
+    - Notification delivery only; never executes arbitrary tools or handlers.
+
+Feature flags:
+    - Gated by `features.scheduler`; configured via `[scheduler]`
+      (`grace_s`, `repeat_s`, `repeat_max`).
+
+Concurrency:
+    - Async task on the daemon's single `asyncio` event loop; woken
+      immediately by `wake()` when a reminder is created, cancelled, acked,
+      or snoozed.
+
+Invariants:
+    - Calls `reconcile()` once before entering the main sleep loop.
+    - A job delivered more than 60 s past `due_at_utc` is tagged `late=True`.
+
+Failure modes:
+    - Notification failures (`notify-send`) are logged and swallowed so the
+      job still transitions to `awaiting_ack` and the runner loop never dies.
+
+Side effects:
+    - Emits `EventType.REMINDER_FIRED`, invokes `notify-send -u critical`,
+      and updates `jobs` rows in `vesper.db`.
+
+References:
+    - Design v2.0.6 (Scheduler), Phase 2 Guide v2.0.6 (§8.4).
+"""
 
 import asyncio
 import contextlib
@@ -44,6 +78,7 @@ class JobRunner:
         notifier: NotifyFn | None = None,
         runner: Runner = run_cmd,
     ) -> None:
+        """Initialise the job runner with `store`, `bus`, `SchedulerConfig`, and optional `notifier`."""
         self.store = store
         self.bus = bus
         self.cfg = cfg or SchedulerConfig()
@@ -52,11 +87,13 @@ class JobRunner:
         self._wake = asyncio.Event()
 
     def wake(self) -> None:
+        """Interrupt the runner's sleep so it recomputes the next due time immediately."""
         self._wake.set()
 
     async def deliver(
         self, job: Job, *, late: bool | None = None, now_utc: datetime | None = None
     ) -> None:
+        """Emit `REMINDER_FIRED`, send desktop notification, and mark `job` `awaiting_ack`."""
         now_dt = now_utc or self.store.now_utc()
         is_late = (
             late
