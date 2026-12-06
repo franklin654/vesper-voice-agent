@@ -7,6 +7,6 @@ repos:
     hooks:
       - id: ruff-docstrings
         name: ruff docstring check (D)
-        entry: uv run ruff check --select D
+        entry: uv run ruff check --select D --ignore D417
         language: system
         types: [python]

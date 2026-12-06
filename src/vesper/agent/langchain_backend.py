@@ -1,3 +1,49 @@
+"""LangChain / LangGraph implementation of `AgentBackend`.
+
+Layer:
+    Agent (Tier 3). Wraps LangChain's `create_agent` with `AsyncSqliteSaver`
+    checkpointing and the three-layer middleware stack (`ToolErrorMiddleware`,
+    `HumanInTheLoopMiddleware`, `ModelCallLimitMiddleware`).
+
+Boundaries:
+    - Implements `AgentBackend` (text-in, protocol-events-out). Never leaks
+      LangChain messages or LangGraph interrupts to callers.
+    - `SYSTEM_PROMPT` is model-facing runtime data; do not alter casually.
+    - Prepends a `[<timestamp>]` header line to every user message rather than
+      adding a second system message (`llama-server` rejects multiple system
+      messages).
+
+Feature flags:
+    - None; serves as the Tier-3 LLM fallback behind `CompositeBackend` or
+      directly in evals.
+
+Concurrency:
+    - Async-only (`astream`, `aget_state`, `alist`) on the daemon's single
+      `asyncio` event loop. Never uses synchronous invoke calls.
+
+Invariants:
+    - `MAX_MODEL_CALLS = 8` caps LLM calls per turn (`exit_behavior="end"`).
+    - `MAX_SESSION_TOKENS = 90_000` rolls over to a fresh session ID when
+      estimated context (`chars // 4`) exceeds the guard threshold.
+    - Refuses a new `run()` with `RuntimeError` if `pending_question(thread_id)`
+      is non-`None`.
+    - Sets and resets `current_turn_var` around every `_stream()` call.
+
+Failure modes:
+    - `openai.APIConnectionError`, `openai.APITimeoutError`, and
+      `httpx.TransportError` are caught and yielded as a recoverable
+      `EventType.ERROR` (`code="model_unavailable"`).
+    - Tool exceptions are converted to error `ToolMessage`s by
+      `ToolErrorMiddleware`.
+
+Side effects:
+    - Sends HTTP chat-completion requests to `cfg.llm.base_url`.
+    - Reads/writes LangGraph checkpoints via `checkpointer`.
+
+References:
+    - Design v2.0.6 (`AgentBackend`), Phase 1 Step 7 Guide v1.2, ADR 0001.
+"""
+
 import json
 import logging
 import uuid
@@ -43,8 +89,11 @@ MAX_SESSION_TOKENS = 90_000
 
 
 def llm_api_key(name: str = "llm") -> str:
-    """The key for a hosted model, from the keyring or LLM_API_KEY. Local llama-server needs none
-    and ignores the value, so a missing secret is not an error here (get_secret itself raises)."""
+    """Return the LLM API key from env/keyring, or `"none"` for local `llama-server`.
+
+    Local `llama-server` ignores the API key, so a missing secret is not an
+    error here even though `get_secret()` itself raises `RuntimeError`.
+    """
     try:
         return get_secret(name)
     except RuntimeError:
@@ -52,6 +101,7 @@ def llm_api_key(name: str = "llm") -> str:
 
 
 def make_llm(cfg: Config) -> BaseChatModel:
+    """Construct a `ChatOpenAI` client configured from `cfg.llm` with `max_retries=0`."""
     return ChatOpenAI(
         base_url=cfg.llm.base_url,
         api_key=llm_api_key(),
@@ -63,11 +113,13 @@ def make_llm(cfg: Config) -> BaseChatModel:
 
 
 def time_line(now: datetime | None = None) -> str:
+    """Format the local date/time header prepended to each user message."""
     now = now or datetime.now().astimezone()
     return now.strftime("%A %d %B %Y, %H:%M, ") + (now.tzname() or "local time")
 
 
 def summarize(text: str, limit: int = 80) -> str:
+    """Collapse whitespace and truncate `text` to at most `limit` characters."""
     text = " ".join(str(text).split())
     return text if len(text) <= limit else text[: limit - 1] + "..."
 
@@ -86,6 +138,8 @@ def _message_chars(msg: Any) -> int:
 
 
 class LangChainBackend(AgentBackend):
+    """`AgentBackend` implementation backed by LangChain `create_agent` and `AsyncSqliteSaver`."""
+
     def __init__(
         self,
         cfg: Config,
@@ -96,6 +150,21 @@ class LangChainBackend(AgentBackend):
         sessions: SessionIds | None = None,
         max_session_tokens: int = MAX_SESSION_TOKENS,
     ):
+        """Initialise the LangChain agent graph, middleware stack, and session guards.
+
+        An optional zero-argument `clock` callable may be supplied for
+        deterministic date headers in tests and evals.
+
+        Args:
+            cfg: Root configuration providing `cfg.llm` settings.
+            tools: `Dispatcher`-wrapped LangChain tools (excluding `ask_user`,
+                which is appended automatically).
+            checkpointer: Async LangGraph checkpointer (e.g. `AsyncSqliteSaver`).
+            llm: Optional pre-built `BaseChatModel` (used by tests/evals).
+            sessions: Optional `SessionIds` manager for size-guard rollovers.
+            max_session_tokens: Approximate token ceiling (`chars // 4`) above
+                which a new session thread is started.
+        """
         self.cfg, self.checkpointer, self.clock = cfg, checkpointer, clock
         self.sessions = sessions
         self.max_session_tokens = max_session_tokens
@@ -122,6 +191,12 @@ class LangChainBackend(AgentBackend):
         session_id: str | None = None,
         turn: Turn | None = None,
     ):
+        """Start a turn, prepending a `[<timestamp>]` line, and stream protocol events.
+
+        Raises:
+            RuntimeError: If the target thread still has a pending `ask_user`
+                interrupt.
+        """
         thread_id = session_id or (turn.session_id if turn is not None else turn_id)
 
         # One run at a time per thread: never start a new turn while an interrupt is pending.
@@ -174,6 +249,7 @@ class LangChainBackend(AgentBackend):
         *,
         session_id: str | None = None,
     ):
+        """Resume a paused `ask_user` interrupt via `respond_decision(reply)`."""
         saved = self._turns.get(turn_id)
         thread_id = session_id or (saved.session_id if saved is not None else turn_id)
         if saved is not None:
@@ -188,6 +264,7 @@ class LangChainBackend(AgentBackend):
             yield ev
 
     async def pending_question(self, thread_id: str) -> str | None:
+        """Return the unanswered `ask_user` question for `thread_id`, or `None`."""
         return await self._question(self._config(thread_id))
 
     async def estimate_tokens(self, thread_id: str) -> int:

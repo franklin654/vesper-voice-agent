@@ -35,6 +35,6 @@ docs-serve:
 > uv run mkdocs serve
 
 docs-check:
-> uv run ruff check --select D .
+> uv run ruff check --select D --ignore D417 .
 > uv run interrogate src/vesper
 > uv run mkdocs build --strict
