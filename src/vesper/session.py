@@ -1,3 +1,46 @@
+"""Listening `Session` controller: wake/PTT triggers, cue/drain, STT, command session, and follow-up replies.
+
+Layer:
+    Daemon / Audio Session. Bridges `wake_consumer` / push-to-talk /
+    `COMMAND_SESSION` triggers to `Stt.transcribe()` and hands final
+    transcripts to `Supervisor.start_text_turn()`.
+
+Boundaries:
+    - Owns audio-listening lifecycle only; never routes intents or runs tools.
+
+Feature flags:
+    - `features.command_session` enables `start_command_session()` (idle
+      timeout `session.command_idle_s`, safety cap `session.command_max_s`).
+    - `features.conversation` enables the post-answer follow-up window
+      (`session.conversation_idle_s`, off by default).
+
+Concurrency:
+    - Async tasks on the daemon's single `asyncio` event loop.
+
+Invariants:
+    - Always plays `Cue` to completion and calls `drain()` on the wake queue
+      before subscribing `"stt"`, and drains again before returning to `IDLE`,
+      so neither the wake phrase nor the chime is ever transcribed.
+    - Push-to-talk passes `mic.preroll()` (~1 s) to preserve the first
+      syllable and waits up to `ptt_grace_s` (`1.5` s) after key release.
+    - `COMMAND_SESSION` exits on `COMMAND_EXIT_PHRASES`, idle silence,
+      `end_command_session()`, cancellation, or `session.command_max_s`
+      (10 min safety cap).
+
+Failure modes:
+    - STT or listening exceptions are logged, emit recoverable `ERROR`
+      events, clean up `"stt"` subscription, drain wake audio, and restore
+      `State.IDLE` in `finally`.
+
+Side effects:
+    - Plays wake/tick cues, subscribes/unsubscribes `FrameHub`, emits
+      `WAKE`/`PARTIAL`/`FINAL`/`ERROR`, logs `wake.jsonl` via `WakeLogger`,
+      and dumps `trace.jsonl` when a turn ends before hand-off.
+
+References:
+    - Design v2.0.6 (Audio pipeline & Session), Phase 2 Guide v2.0.6 (§11).
+"""
+
 import asyncio
 import contextlib
 import logging
@@ -43,6 +86,7 @@ class Session:
         wake_stats: Any = None,
         tick_cue: Any = None,
     ):
+        """Initialise the listening session controller (`ptt_grace_s` in seconds)."""
         self.cfg, self.bus, self.state, self.hub = cfg, bus, state, hub
         self.mic, self.stt, self.sup, self.cue = mic, stt, supervisor, cue
         self.tick_cue = tick_cue
@@ -58,24 +102,29 @@ class Session:
 
     @property
     def busy(self) -> bool:
+        """Return `True` if a single-shot listening or command-session task is active."""
         return (self._task is not None and not self._task.done()) or (
             self._cmd_task is not None and not self._cmd_task.done()
         )
 
     @property
     def in_command_session(self) -> bool:
+        """Return `True` while the session's rest state is `State.COMMAND_SESSION`."""
         return self._rest_state is State.COMMAND_SESSION
 
     def rest_state(self) -> State:
+        """Return the state `Supervisor` should restore after a turn completes."""
         return self._rest_state
 
     # --- triggers -------------------------------------------------------
     def on_wake(self, score: float, audio: Any = None) -> None:
+        """Handle a wake-word detection from `wake_consumer` and begin listening."""
         self._begin(
             "wake", {"score": round(score, 3)}, wake_score=score, wake_audio=audio
         )
 
     def on_ptt(self, action: str) -> None:
+        """Handle push-to-talk `"start"`, `"stop"`, or `"toggle"` commands."""
         listening = (
             self._ptt_open is not None
             and not self._ptt_open.is_set()
@@ -92,6 +141,7 @@ class Session:
             self._ptt_open.set()  # releasing the key ends the utterance
 
     def cancel(self) -> None:
+        """Cancel any active listening task, command session, or conversation window."""
         if self._task is not None and not self._task.done():
             self._task.cancel()
         self.end_command_session()
@@ -100,6 +150,7 @@ class Session:
 
     # --- command session & flagged conversation mode (Step 11) ----------
     def start_command_session(self, reason: str = "command_session") -> bool:
+        """Enter wake-word-free `COMMAND_SESSION` mode if `features.command_session` is enabled."""
         if not self.cfg.features.command_session:
             return False
         if self._cmd_task is not None and not self._cmd_task.done():
@@ -114,6 +165,7 @@ class Session:
         return True
 
     def end_command_session(self) -> None:
+        """Exit `COMMAND_SESSION` mode cleanly and return to `State.IDLE` if no turn is active."""
         was_active = self._rest_state is State.COMMAND_SESSION
         self._rest_state = State.IDLE
         self._cmd_stop.set()

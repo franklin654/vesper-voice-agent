@@ -1,3 +1,54 @@
+"""Vesper daemon (`vesperd`) entrypoint and single-loop service orchestrator.
+
+Layer:
+    Daemon / Entrypoint (`python -m vesper.daemon`). Boots configuration,
+    structured JSON logging, SQLite (`Db` + `AsyncSqliteSaver`), entity
+    indexes (`EntityStore` + `IndexRefresher`), desktop backends, handler
+    `Registry` + `Dispatcher`, Tier-1/2 routers + `LangChainBackend` behind
+    `CompositeBackend`, `MicSupervisor`, `wake_consumer`, `Session`,
+    `Supervisor`, `JobRunner`, and the loopback FastAPI/WebSocket server.
+
+Boundaries:
+    - Wiring and lifecycle management only; business logic belongs in the
+      subsystem modules.
+    - Refuses to bind the local API to any non-loopback host (enforced in
+      `vesper.api.ensure_loopback`).
+
+Feature flags:
+    - Wires capabilities conditionally from `cfg.features`: `router`,
+      `semantic_router`, `system_handlers`, `windows`, `files`, `scheduler`,
+      `local_stt`, `command_session`, `conversation`, `speaker_verify`.
+
+Concurrency:
+    - Single `asyncio` event loop hosting all daemon tasks inside a
+      `TaskGroup`; `MicThread` and `WakeLogger` run on daemon OS threads;
+      wake-word, Tier-2 embedding, Vosk, and Whisper run on dedicated
+      1-thread executors.
+
+Invariants:
+    - Runs `recover_pending_threads()` on start-up so threads left parked on
+      `ask_user` before a crash/restart are resumed with `None`.
+    - Cleans up `.vesper-partial-*` files on start-up when `features.files`
+      is enabled.
+    - Closes all `aiosqlite` connections, `KWinWindowManager`, STT clients,
+      `MicSupervisor`, and `WakeLogger` in `finally` on `SIGINT`/`SIGTERM`.
+
+Failure modes:
+    - `MicSupervisor` retries mic failures with backoff (`MIC_MAX_RETRIES`,
+      `MIC_RETRY_DELAY_S`) and degrades cleanly via `HEALTH` / `ERROR` events.
+    - Missing `llama-server` or missing Sarvam key degrades health rather
+      than crashing `vesperd`.
+
+Side effects:
+    - Writes `0600` session token, opens `vesper.db` and `checkpoints.db`,
+      listens on `127.0.0.1:8765`, captures mic audio, and serves D-Bus /
+      notifications.
+
+References:
+    - Design v2.0.6 (Daemon), Implementation Plan v2.0.6, Phase 2 Guide
+      v2.0.6 (§1–§12).
+"""
+
 import asyncio
 import contextlib
 import logging
@@ -106,6 +157,7 @@ class MicSupervisor:
         retry_delay_s: float = MIC_RETRY_DELAY_S,
         mic_factory=MicThread,
     ):
+        """Initialise the mic supervisor with retry limits and backoff delay (`retry_delay_s`, seconds)."""
         self.loop = loop
         self.hub = hub
         self.bus = bus
@@ -119,6 +171,7 @@ class MicSupervisor:
         self._retry_task: asyncio.Task[None] | None = None
 
     def start(self) -> None:
+        """Spawn and start a new `MicThread` unless already stopped."""
         if self._stopped:
             return
         self._mic = self._mic_factory(
@@ -173,9 +226,11 @@ class MicSupervisor:
             self.start()
 
     def preroll(self) -> list[list[int]]:
+        """Return the active `MicThread`'s pre-roll ring snapshot (or `[]` if stopped)."""
         return self._mic.preroll() if self._mic is not None else []
 
     def stop(self) -> None:
+        """Stop retry scheduling and cleanly join the active `MicThread`."""
         self._stopped = True
         if self._retry_task is not None and not self._retry_task.done():
             self._retry_task.cancel()
@@ -371,6 +426,7 @@ async def _close_stt(stt: Any) -> None:
 
 
 async def main(cfg: Config | None = None) -> None:
+    """Boot and run `vesperd` until `SIGINT` or `SIGTERM`, then tear down cleanly."""
     # 1. Config, logging, state dir, loopback check
     cfg = cfg or load_config()
     ensure_loopback(cfg.api.host)

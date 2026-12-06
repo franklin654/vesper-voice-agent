@@ -1,3 +1,42 @@
+"""Loopback-only local FastAPI HTTP and WebSocket API for Vesper thin clients.
+
+Layer:
+    Daemon / Local API. Exposes `/health` (unauthenticated), `/prefs`
+    (Bearer-token authenticated), and `/ws` (token + `Origin` authenticated
+    WebSocket) for `vesperctl`, the Qt popup/tray, and `vesper-tui`.
+
+Boundaries:
+    - Must NEVER bind to a non-loopback address (`ensure_loopback()` enforces
+      `"localhost"` or `ipaddress.is_loopback`).
+    - Disables OpenAPI/Swagger UI (`docs_url=None`, `redoc_url=None`,
+      `openapi_url=None`).
+
+Feature flags:
+    - Configured via `[api]` (`host`, `port`, `token_file`, `allowed_origins`).
+
+Concurrency:
+    - Runs on the daemon's single `asyncio` event loop via `uvicorn.Server`;
+      each `/ws` client gets a dedicated `EventBus` subscriber queue and
+      sender task cancelled on disconnect.
+
+Invariants:
+    - Session token is generated with `secrets.token_urlsafe(32)` and written
+      with strict `0600` file permissions (`make_token()`).
+    - Token comparison uses `secrets.compare_digest()`.
+    - Non-empty `Origin` headers must match `cfg.api.allowed_origins`.
+
+Failure modes:
+    - Invalid client command JSON or schema raises `ValidationError`, caught
+      and reported to the client as an `EventType.ERROR` frame.
+
+Side effects:
+    - Writes the `0600` session token file and serves loopback HTTP/WS
+      connections.
+
+References:
+    - Design v2.0.6 (Local API & security), Phase 2 Guide v2.0.6 (§1, §8).
+"""
+
 import asyncio
 import ipaddress
 import logging
@@ -42,6 +81,7 @@ def ensure_loopback(host: str) -> None:
 
 
 def make_token(path: Path) -> str:
+    """Generate a 32-byte URL-safe session token and write it to `path` with mode `0600`."""
     token = secrets.token_urlsafe(32)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -71,6 +111,11 @@ def build_app(
     on_start_command_session: Callable[[], Any] | None = None,
     on_end_command_session: Callable[[], Any] | None = None,
 ) -> FastAPI:
+    """Build the loopback-only FastAPI app wiring `/health`, `/prefs`, and `/ws`.
+
+    Raises:
+        ValueError: If `cfg.api.host` is not a loopback address.
+    """
     ensure_loopback(cfg.api.host)
     app = FastAPI(title="vesper", docs_url=None, redoc_url=None, openapi_url=None)
 

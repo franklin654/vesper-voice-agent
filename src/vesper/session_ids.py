@@ -1,3 +1,33 @@
+"""Conversation session ID lifecycle (`SessionIds`) mapped to LangGraph `thread_id`.
+
+Layer:
+    Daemon / Session State. Mints and rotates `s-<12-hex>` session IDs across
+    turns based on idle expiry (`session.idle_s`, default `600.0` s), manual
+    `NEW_SESSION` commands, size-guard rollovers, or restart recovery.
+
+Boundaries:
+    - Pure monotonic-clock ID manager; does not touch SQLite or checkpoints.
+
+Feature flags:
+    - Configured via `session.idle_s`.
+
+Concurrency:
+    - Mutated on the daemon's single `asyncio` event loop.
+
+Invariants:
+    - `touch()` is called at the end of every turn so idle duration is
+      measured from the end of the previous turn, not its start.
+
+Failure modes:
+    - None.
+
+Side effects:
+    - Emits structured `session_new` / `session_rolled` info log records.
+
+References:
+    - Phase 2 Guide v2.0.6 (§2).
+"""
+
 import logging
 import time
 import uuid
@@ -14,6 +44,7 @@ class SessionIds:
         clock: Callable[[], float] = time.monotonic,
         idle_s: float = 600.0,
     ):
+        """Initialise the session ID manager with monotonic `clock` and `idle_s` (seconds)."""
         self._clock = clock
         self.idle_s = idle_s
         self._current: str | None = None
@@ -21,6 +52,7 @@ class SessionIds:
 
     @property
     def current(self) -> str | None:
+        """Return the active session ID, or `None` before the first turn."""
         return self._current
 
     def for_turn(self) -> str:

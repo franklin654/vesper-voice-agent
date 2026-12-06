@@ -1,3 +1,45 @@
+"""Turn `Supervisor` guaranteeing that no turn can ever kill the daemon.
+
+Layer:
+    Daemon / Turn Orchestration. Owns one active turn task at a time,
+    enforces the whole-turn timeout (`timeouts.turn_s`, default `90.0` s),
+    streams events from `AgentBackend` onto `EventBus`, handles `ASK_USER`
+    follow-up races (typed reply vs spoken `listen_reply` vs
+    `timeouts.follow_up_s`), emits `TRACE`, and always restores `State.IDLE`
+    (or `rest_state()`) in `finally`.
+
+Boundaries:
+    - Agnostic of whether `backend` is `LangChainBackend` or
+      `CompositeBackend`; speaks only `AgentBackend` and `vesper.protocol`.
+
+Feature flags:
+    - None; always active.
+
+Concurrency:
+    - Runs one turn `asyncio.Task` at a time on the daemon's single `asyncio`
+      event loop (`start_text_turn()` returns `False` if already busy).
+
+Invariants:
+    - **No turn can kill the daemon:** catches `TimeoutError` and `Exception`,
+      emits a recoverable `EventType.ERROR`, calls `on_before_idle()` (to
+      drain stale audio), and restores `rest_state()` / `State.IDLE` in
+      `finally`.
+    - Timed-out `ask_user` prompts still call `backend.resume(turn_id, None)`
+      so LangGraph threads are never left parked.
+
+Failure modes:
+    - `TimeoutError` emits `error(turn_id, "turn_timeout")`; `CancelledError`
+      emits `error(turn_id, "cancelled")` and re-raises; any `Exception` logs
+      the traceback and emits `error(turn_id, "internal")`.
+
+Side effects:
+    - Emits protocol events on `EventBus`, appends `trace.jsonl`, and
+      advances `StateMachine` and `SessionIds`.
+
+References:
+    - Design v2.0.6 (Fault isolation & Supervisor), Phase 1 Step 7 Guide v1.2.
+"""
+
 import asyncio
 import contextlib
 import logging
@@ -17,6 +59,8 @@ log = logging.getLogger(__name__)
 
 
 class Supervisor:
+    """Runs one `AgentBackend` turn at a time with timeout, HITL resume, and catch-all recovery."""
+
     def __init__(
         self,
         cfg: Config,
@@ -29,6 +73,7 @@ class Supervisor:
         rest_state: Callable[[], State] | None = None,
         on_turn_done: Callable[[str, bool], None] | None = None,
     ):
+        """Initialise the turn supervisor with `cfg`, `bus`, `state`, `backend`, and lifecycle hooks."""
         self.cfg, self.bus, self.state, self.backend = cfg, bus, state, backend
         self._on_before_idle = on_before_idle
         self._listen_reply = listen_reply
@@ -41,15 +86,18 @@ class Supervisor:
         self.session_id: str | None = None
 
     def rest_state(self) -> State:
+        """Return the state to restore after a turn ends (`IDLE` or `COMMAND_SESSION`)."""
         return self._rest_state_fn() if self._rest_state_fn is not None else State.IDLE
 
     async def wait_current_turn(self) -> None:
+        """Await completion of the active turn task, suppressing any exception."""
         if self._task is not None and not self._task.done():
             with contextlib.suppress(BaseException):
                 await self._task
 
     @property
     def busy(self) -> bool:
+        """Return `True` if a turn task is currently running."""
         return self._task is not None and not self._task.done()
 
     def start_text_turn(
@@ -73,10 +121,12 @@ class Supervisor:
         return True
 
     def reply(self, text: str) -> None:
+        """Deliver a typed reply to an open `ask_user` future, if awaiting one."""
         if self._reply and not self._reply.done():
             self._reply.set_result(text)
 
     def cancel(self) -> None:
+        """Cancel the currently running turn task, if any."""
         if self._task:
             self._task.cancel()
 
