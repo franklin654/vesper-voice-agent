@@ -1,5 +1,5 @@
 .RECIPEPREFIX := >
-.PHONY: test eval eval-mechanics eval-router eval-audio eval-agent lint fmt
+.PHONY: test eval eval-mechanics eval-router eval-audio eval-agent lint fmt docs docs-serve docs-check
 
 test:
 > uv run pytest -q
@@ -21,9 +21,20 @@ eval-audio:
 eval-agent:
 > uv run python -m vesper.eval run --backend langchain
 
-lint:
+lint: docs-check
 > uv run ruff check .
 > uv run ruff format --check .
 
 fmt:
 > uv run ruff format .
+
+docs:
+> uv run mkdocs build --strict
+
+docs-serve:
+> uv run mkdocs serve
+
+docs-check:
+> uv run ruff check --select D .
+> uv run interrogate src/vesper
+> uv run mkdocs build --strict

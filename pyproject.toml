@@ -55,7 +55,13 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "anyio>=4.16.0",
+    "interrogate>=1.7.0",
     "livekit-wakeword[eval,export,train]<=0.3.0",
+    "mkdocs-gen-files>=0.6.1",
+    "mkdocs-literate-nav>=0.6.3",
+    "mkdocs-material>=9.8.2",
+    "mkdocs-section-index>=0.3.12",
+    "mkdocstrings[python]>=1.0.8",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.4.1.post1",
@@ -71,4 +77,62 @@ markers = [
     "audio: requires local recorded audio fixtures",
     "cloud: requires external cloud credentials",
 ]
+
+[tool.ruff.lint]
+extend-select = ["D"]
+ignore = ["D417"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D"]
+"probes/**" = ["D"]
+"spikes/**" = ["D"]
+"scripts/**" = ["D"]
+"docs/gen_ref_pages.py" = ["D"]
+# Ratchet: remove each entry below as its layer is documented.
+"src/vesper/__init__.py" = ["D"]
+"src/vesper/config.py" = ["D"]
+"src/vesper/db.py" = ["D"]
+"src/vesper/ort.py" = ["D"]
+"src/vesper/trace.py" = ["D"]
+"src/vesper/logging.py" = ["D"]
+"src/vesper/secrets.py" = ["D"]
+"src/vesper/setup.py" = ["D"]
+"src/vesper/agent/__init__.py" = ["D"]
+"src/vesper/agent/adapters.py" = ["D"]
+"src/vesper/agent/hitl.py" = ["D"]
+"src/vesper/agent/langchain_backend.py" = ["D"]
+"src/vesper/agent/middleware.py" = ["D"]
+"src/vesper/handlers/**" = ["D"]
+"src/vesper/prompts.py" = ["D"]
+"src/vesper/router/**" = ["D"]
+"src/vesper/backends/**" = ["D"]
+"src/vesper/index/**" = ["D"]
+"src/vesper/files/**" = ["D"]
+"src/vesper/sched/**" = ["D"]
+"src/vesper/scheduler/**" = ["D"]
+"src/vesper/stt/**" = ["D"]
+"src/vesper/audio/**" = ["D"]
+"src/vesper/daemon/**" = ["D"]
+"src/vesper/api.py" = ["D"]
+"src/vesper/bus.py" = ["D"]
+"src/vesper/state.py" = ["D"]
+"src/vesper/supervisor.py" = ["D"]
+"src/vesper/session.py" = ["D"]
+"src/vesper/session_ids.py" = ["D"]
+"src/vesper/clients/**" = ["D"]
+"src/vesper/eval/**" = ["D"]
+
+[tool.interrogate]
+style = "google"
+ignore-magic = true
+ignore-private = true
+ignore-semiprivate = true
+ignore-nested-functions = true
+fail-under = 35
+exclude = ["tests", "probes", "spikes", "scripts", "docs"]
+verbose = 0
+
 

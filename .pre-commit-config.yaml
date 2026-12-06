@@ -3,3 +3,10 @@ repos:
     rev: v8.24.2
     hooks:
       - id: gitleaks
+  - repo: local
+    hooks:
+      - id: ruff-docstrings
+        name: ruff docstring check (D)
+        entry: uv run ruff check --select D
+        language: system
+        types: [python]

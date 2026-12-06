@@ -1,0 +1,76 @@
+site_name: Vesper Code Reference
+site_description: Code-level documentation and architecture reference for Vesper (Linux/KDE voice assistant daemon).
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - content.code.copy
+    - search.suggest
+    - search.highlight
+
+exclude_docs: |
+  gen_ref_pages.py
+  Jarvis_Voice_Assistant___Design_v2_0_4.md
+  Jarvis_Voice_Assistant___Implementation_Plan_v2_0_3.md
+  Jarvis_Voice_Assistant___Implementation_Plan_v2_0_4.md
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - tables
+  - toc:
+      permalink: true
+
+plugins:
+  - search
+  - gen-files:
+      scripts:
+        - docs/gen_ref_pages.py
+  - literate-nav:
+      nav_file: SUMMARY.md
+  - section-index
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            allow_inspection: false
+            force_inspection: false
+            docstring_style: google
+            show_root_heading: true
+            show_source: true
+            show_if_no_docstring: true
+            separate_signature: true
+            show_signature_annotations: true
+            members_order: source
+
+nav:
+  - Home: index.md
+  - Docstring Conventions: docstring-conventions.md
+  - API Reference: reference/
+  - Design & Planning:
+      - Design v2.0.6: Jarvis_Voice_Assistant___Design_v2_0_6.md
+      - Implementation Plan v2.0.6: Jarvis_Voice_Assistant___Implementation_Plan_v2_0_6.md
+      - Phase 2 Guide v2.0.6: Jarvis_Voice_Assistant___Phase_2_Guide_v2_0_6.md
+      - Phase 1 Guide v2.0.4: Jarvis_Voice_Assistant___Phase_1_Guide_v2_0_4.md
+      - Phase 1 Step 7 (Agent Backend): Jarvis_Voice_Assistant___Phase_1_Step_7_Agent_Backend_v1_2.md
+      - Phase 0 Report: phase0-report.md
+      - Phase 1 Report: phase1-report.md
+      - Setup: setup.md
+      - Fault Injection: fault-injection.md
+      - Latency Baseline: latency-baseline.md
+  - ADRs:
+      - ADR 0001 — Local Model: adr/0001-local-model.md
+      - ADR 0002 — Listening Popup: adr/0002-popup.md
+      - ADR 0003 — File Index & Windows: adr/0003-file-index.md
+      - ADR 0004 — Wayland Input Injection: adr/0004-input-injection.md
+      - ADR 0005 — Speaker Verification: adr/0005-speaker-verification.md
+      - ADR 0006 — Local Router & Offline STT: adr/0006-local-models.md
