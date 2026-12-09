@@ -13,9 +13,6 @@ theme:
 
 exclude_docs: |
   gen_ref_pages.py
-  Jarvis_Voice_Assistant___Design_v2_0_4.md
-  Jarvis_Voice_Assistant___Implementation_Plan_v2_0_3.md
-  Jarvis_Voice_Assistant___Implementation_Plan_v2_0_4.md
 
 markdown_extensions:
   - admonition

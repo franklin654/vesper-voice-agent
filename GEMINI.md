@@ -3,8 +3,8 @@
 Vesper is a ground-up rebuild (v2.0.6 target; Phase 1 closed on v2.0.4) of an always-on Linux/KDE voice assistant daemon with a deterministic router, computer control, scheduler, Google Workspace integration, and future cloud/Android clients. No v1 code is copied; v1 lessons are built in from the start.
 
 Reference docs:
-- Design: `docs/Jarvis_Voice_Assistant___Design_v2_0_6.md` (Phase 1 baseline: `v2_0_4`)
-- Implementation Plan: `docs/Jarvis_Voice_Assistant___Implementation_Plan_v2_0_6.md` (Phase 1 baseline: `v2_0_4`)
+- Design: `docs/Jarvis_Voice_Assistant___Design_v2_0_6.md`
+- Implementation Plan: `docs/Jarvis_Voice_Assistant___Implementation_Plan_v2_0_6.md`
 - Phase 1 Report & Setup: `docs/phase1-report.md`, `docs/setup.md`
 - Phase 1 Guides: `docs/Jarvis_Voice_Assistant___Phase_1_Guide_v2_0_4.md`, `docs/Jarvis_Voice_Assistant___Phase_1_Step_7_Agent_Backend_v1_2.md`
 - ADRs: `docs/adr/`
