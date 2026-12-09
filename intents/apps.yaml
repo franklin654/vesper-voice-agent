@@ -3,7 +3,7 @@
   handler: app.open
   risk: safe
   examples:
-    - "open {app_id}"
+    - "open [the] {app_id}"
     - "launch {app_id}"
     - "start {app_id}"
     - "open [the] {app_id} app"

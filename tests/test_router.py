@@ -61,6 +61,13 @@ def test_normalize_examples_from_guide():
     assert normalize("one hundred five") == "105"
 
 
+def test_normalize_strips_trailing_period_preserving_decimals_and_domains():
+    assert normalize("Set the brightness to 100%.") == "set the brightness to 100%"
+    assert normalize("Open github.com.") == "open github.com"
+    assert normalize("Set timer for 3.5 minutes.") == "set timer for 3.5 minutes"
+    assert normalize("What time is it...") == "what time is it"
+
+
 def test_grammar_templates_from_guide():
     p_copy = compile_template("copy {file} to {folder}")
     m = p_copy.match("copy the budget file to documents reports")

@@ -14,7 +14,7 @@ Boundaries:
 Feature flags:
     - Defines `[features]` (`Features`), gating Phase 2+ capabilities:
       `router`, `semantic_router`, `system_handlers`, `windows`, `files`,
-      `scheduler`, `command_session` (default `True`), and `local_stt`,
+      `scheduler`, `local_stt`, `command_session` (default `True`), and
       `conversation`, `input_injection`, `speaker_verify` (default `False`).
 
 Concurrency:
@@ -109,7 +109,7 @@ class Features(BaseModel):
     windows: bool = True
     files: bool = True
     scheduler: bool = True
-    local_stt: bool = False
+    local_stt: bool = True
     command_session: bool = True
     conversation: bool = False  # behind a flag even after G2
     input_injection: bool = False  # spike only
@@ -233,7 +233,7 @@ class SttConfig(BaseModel):
     vad: str = "silero"  # silero | webrtc
     hangover_ms: float = 300.0
     silero_model: str = "models/vad/silero_vad.onnx"
-    vosk_model: str = "models/vosk-model-small-en-in-0.4"
+    vosk_model: str = "models/vosk-model-small-en-us-0.15"
     whisper_model: str = "base"
     whisper_dir: str = "models/whisper"
     confidence_floor: float = 0.7

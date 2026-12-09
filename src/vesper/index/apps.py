@@ -262,14 +262,16 @@ class AppIndex:
         return self._entities.get(entity_id)
 
     def names(self, limit: int = 200) -> list[str]:
-        """Return up to `limit` unique display names for local STT grammar building."""
+        """Return up to `limit` unique display names and short spoken aliases for local STT grammar."""
         out: list[str] = []
         seen: set[str] = set()
         for ent in self._entities.values():
-            low = ent.name.lower()
-            if low not in seen:
-                seen.add(low)
-                out.append(ent.name)
-            if len(out) >= limit:
-                break
+            candidates = [ent.name, *(a for a in ent.aliases if len(a.split()) <= 3)]
+            for name in candidates:
+                low = name.lower().strip()
+                if low and low not in seen:
+                    seen.add(low)
+                    out.append(name)
+                if len(out) >= limit:
+                    return out
         return out

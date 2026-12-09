@@ -72,6 +72,65 @@ def _to_int16_1d(frame: np.ndarray | bytes | bytearray | memoryview) -> np.ndarr
     return arr.reshape(-1)
 
 
+class CausalSoftAgc:
+    """Zero-lookahead causal soft-AGC for quiet desk/laptop microphones.
+
+    Tracks a smoothed background noise floor and boosts active speech toward
+    `target_rms` (capped at `max_gain`, peak-limited to `<= 28000` so int16
+    never clips). Already-loud microphones (`rms >= target_rms`) pass through
+    at `1.0x` gain untouched.
+    """
+
+    def __init__(
+        self,
+        *,
+        target_rms: float = 3000.0,
+        max_gain: float = 20.0,
+        min_active_rms: float = 15.0,
+    ) -> None:
+        """Initialise causal soft-AGC with target RMS, max linear gain, and minimum RMS gate."""
+        self.target_rms = float(target_rms)
+        self.max_gain = float(max_gain)
+        self.min_active_rms = float(min_active_rms)
+        self.reset()
+
+    def reset(self) -> None:
+        """Reset gain and noise-floor tracker at the start of each utterance."""
+        self._gain = 1.0
+        self._noise_rms = 0.0
+        self._frames = 0
+
+    def process(self, pcm_bytes: bytes) -> bytes:
+        """Return gain-leveled 16 kHz mono int16 PCM bytes for one frame."""
+        arr = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32)
+        if arr.size == 0:
+            return pcm_bytes
+        rms = float(np.sqrt(np.mean(arr * arr)))
+        peak = float(np.max(np.abs(arr)))
+        self._frames += 1
+
+        if self._frames == 1:
+            self._noise_rms = rms
+        elif rms < self._noise_rms * 1.5 + 10.0:
+            self._noise_rms = 0.9 * self._noise_rms + 0.1 * rms
+
+        speech_thresh = max(self.min_active_rms, self._noise_rms * 2.2)
+        if rms >= speech_thresh:
+            desired = min(self.max_gain, max(1.0, self.target_rms / max(rms, 1.0)))
+            alpha = 0.75 if desired > self._gain else 0.35
+            self._gain = (1.0 - alpha) * self._gain + alpha * desired
+
+        eff_gain = self._gain
+        if peak * eff_gain > 28000.0 and peak > 0.0:
+            eff_gain = min(eff_gain, 28000.0 / peak)
+            self._gain = min(self._gain, eff_gain)
+
+        if eff_gain <= 1.01:
+            return pcm_bytes
+        scaled = np.clip(np.round(arr * eff_gain), -32768, 32767).astype(np.int16)
+        return scaled.tobytes()
+
+
 class _VadHysteresis:
     """Turns per-chunk speech booleans into debounced `speech_start` / `speech_end` events."""
 
@@ -170,7 +229,7 @@ class SileroVad:
         self,
         model_path: Path | str,
         *,
-        threshold: float = 0.5,
+        threshold: float = 0.4,
         hangover_ms: float = 300.0,
         min_speech_ms: float = 96.0,
     ) -> None:

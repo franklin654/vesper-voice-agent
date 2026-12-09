@@ -79,6 +79,7 @@ _FILLER = re.compile(
     r"^(?:(?:hey|ok|okay)\s+vesper\s+)?(?:(?:please|can you|could you|would you|will you)\s+)*"
 )
 _TAIL = re.compile(r"(?:\s+please)+$")
+_NON_INTERNAL_DOT = re.compile(r"(?<!\w)\.|(?<=\w)\.(?!\w)")
 
 
 def _numbers(tokens: list[str]) -> list[str]:
@@ -115,6 +116,7 @@ def normalize(text: str) -> str:
     """Normalise `text` for routing: lowercase, strip fillers, and convert number words to digits."""
     t = text.lower().replace("-", " ")
     t = re.sub(r"[^\w\s:%.'/]", " ", t)
+    t = _NON_INTERNAL_DOT.sub(" ", t)
     t = re.sub(r"\s+", " ", t).strip()
     t = _FILLER.sub("", t)
     t = _TAIL.sub("", t)

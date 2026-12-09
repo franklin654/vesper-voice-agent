@@ -26,11 +26,12 @@ from vesper.stt.local import (
     UNK_TOKEN,
     PhraseGrammarManager,
     WordConfidence,
+    _VoskSession,
     build_phrases,
     evaluate_local_result,
 )
 from vesper.stt.sarvam import FRAME_SAMPLES, SarvamStt
-from vesper.stt.vad import EnergyVad, SileroVad, WebRtcVad
+from vesper.stt.vad import CausalSoftAgc, EnergyVad, SileroVad, WebRtcVad
 
 
 def _tone_frame(amp: int = 8000) -> bytes:
@@ -198,6 +199,7 @@ class _FakeWs:
     ) -> None:
         self.sent_audio: list[str] = []
         self.pings: int = 0
+        self.ended: int = 0
         self.closed = False
         self._final_text = final_text
         self._drop_after = drop_after_chunks
@@ -212,6 +214,9 @@ class _FakeWs:
 
     async def send_realtime_ping(self, _msg: Any) -> None:
         self.pings += 1
+
+    async def send_realtime_end(self, _msg: Any) -> None:
+        self.ended += 1
 
     def __aiter__(self):
         return self._gen()
@@ -451,3 +456,71 @@ async def test_real_silero_vad_latency_and_zero_idle_cpu():
         time.perf_counter() - t0
     )
     assert idle_cores < 0.05
+
+
+def test_vosk_session_accumulates_mid_utterance_results():
+    import json
+
+    class _FakeKaldi:
+        def __init__(self) -> None:
+            self._step = 0
+
+        def AcceptWaveform(self, _pcm: bytes) -> bool:
+            self._step += 1
+            return self._step == 1  # finalized chunk during hangover
+
+        def Result(self) -> str:
+            return json.dumps(
+                {
+                    "text": "what time is it",
+                    "result": [
+                        {"word": "what", "conf": 0.99},
+                        {"word": "time", "conf": 0.98},
+                        {"word": "is", "conf": 0.97},
+                        {"word": "it", "conf": 0.96},
+                    ],
+                }
+            )
+
+        def PartialResult(self) -> str:
+            return json.dumps({"partial": ""})
+
+        def FinalResult(self) -> str:
+            return json.dumps({"text": ""})
+
+    sess = _VoskSession(_FakeKaldi())
+    assert sess.accept_pcm(_tone_frame()) == "what time is it"
+    assert sess.accept_pcm(_silence_frame()) == "what time is it"
+    text, words = sess.finalize()
+    assert text == "what time is it"
+    assert [w.word for w in words] == ["what", "time", "is", "it"]
+
+
+def test_causal_soft_agc_boosts_quiet_speech_and_passes_loud_unchanged():
+    agc = CausalSoftAgc()
+    # Loud frame (amp=8000, RMS ~ 5657 >= 3000) passes through bit-identical
+    loud = _tone_frame(amp=8000)
+    assert agc.process(loud) == loud
+
+    # Quiet speech (amp=400, RMS ~ 283) gets boosted cleanly without clipping
+    agc.reset()
+    agc.process(_silence_frame())
+    quiet = _tone_frame(amp=400)
+    out = agc.process(quiet)
+    arr = np.frombuffer(out, dtype=np.int16)
+    peak = int(np.max(np.abs(arr)))
+    assert peak > 1500 and peak <= 28000
+
+
+async def test_replay_and_finish_sends_realtime_end():
+    ws1 = _FakeWs(final_text="explain circuit breakers")
+    client = _FakeSarvamClient([ws1])
+    cloud = SarvamStt(Config(), client=client)
+    res = await cloud.replay_and_finish(
+        [_tone_frame(), _tone_frame()],
+        None,
+        lambda *_a, **_kw: None,
+        already_ended=True,
+    )
+    assert res.text == "explain circuit breakers"
+    assert ws1.ended == 1

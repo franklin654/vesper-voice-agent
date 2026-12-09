@@ -6,8 +6,10 @@
     - "turn on wi fi"
     - "turn wi fi on"
     - "enable wi fi"
+    - "wi fi on"
     - "turn on wifi"
     - "enable wifi"
+    - "wifi on"
   semantic: true
 
 - id: net.wifi_off
@@ -17,8 +19,10 @@
     - "turn off wi fi"
     - "turn wi fi off"
     - "disable wi fi"
+    - "wi fi off"
     - "turn off wifi"
     - "disable wifi"
+    - "wifi off"
   semantic: true
 
 - id: net.bluetooth_on

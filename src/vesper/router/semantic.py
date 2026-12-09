@@ -270,6 +270,11 @@ def _expand_template_for_embedding(
             if placeholder not in cleaned:
                 continue
             if spec.type == "percent":
+                cleaned = re.sub(
+                    rf"{re.escape(placeholder)}\s+percent\b",
+                    "50 percent",
+                    cleaned,
+                )
                 cleaned = cleaned.replace(placeholder, "50 percent")
             elif spec.type == "duration":
                 cleaned = cleaned.replace(placeholder, "5 minutes")

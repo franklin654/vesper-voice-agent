@@ -48,6 +48,7 @@ from typing import Any
 from sarvamai import AsyncSarvamAI
 from sarvamai.types import (
     RealtimeAudioInput,
+    RealtimeEnd,
     RealtimePing,
 )
 
@@ -268,6 +269,16 @@ class SarvamStt:
                         spoken,
                         no_speech_s=no_speech_s,
                         already_spoken=bool(sent_buf),
+                        final_cap_s=(
+                            min(
+                                self.cfg.timeouts.hard_cap_s,
+                                self.cfg.timeouts.no_speech_s
+                                if no_speech_s is None
+                                else no_speech_s,
+                            )
+                            if already_ended
+                            else None
+                        ),
                     )
                 finally:
                     for t in tasks:
@@ -308,6 +319,7 @@ class SarvamStt:
         *,
         no_speech_s: float | None = None,
         already_spoken: bool = False,
+        final_cap_s: float | None = None,
     ) -> SttResult:
         t = self.cfg.timeouts
         wait_s = t.no_speech_s if no_speech_s is None else no_speech_s
@@ -318,10 +330,13 @@ class SarvamStt:
                     return SttResult(None, "no_speech", source="cloud")
             finally:
                 spoke.cancel()
-        if not receiver.done() and not await self._race(
-            {receiver}, tasks, t.hard_cap_s
-        ):
-            return SttResult(None, "hard_cap", source="cloud")
+        cap_s = t.hard_cap_s if final_cap_s is None else final_cap_s
+        if not receiver.done() and not await self._race({receiver}, tasks, cap_s):
+            return SttResult(
+                None,
+                "no_speech" if final_cap_s is not None else "hard_cap",
+                source="cloud",
+            )
         text = receiver.result()
         self.breaker.record_success()
         return SttResult(text, "final" if text else "no_speech", source="cloud")
@@ -381,6 +396,8 @@ class SarvamStt:
             )
             if delay_s > 0:
                 await asyncio.sleep(delay_s)
+        if frames is None and hasattr(ws, "send_realtime_end"):
+            await ws.send_realtime_end(RealtimeEnd())
         # Keep sender alive until receiver finishes so _race does not exit early.
         await asyncio.Future()
 

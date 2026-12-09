@@ -21,10 +21,11 @@ from vesper.router.intents import IntentDef, validate_intents
 from vesper.router.semantic import (
     OnnxEmbedder,
     SemanticRouter,
+    _expand_template_for_embedding,
     extract_typed_slots,
     is_tier2_eligible,
 )
-from vesper.router.slots import Resolved, default_slot_registry
+from vesper.router.slots import Resolved, SlotSpec, default_slot_registry
 from vesper.state import StateMachine
 
 
@@ -277,3 +278,16 @@ async def test_real_onnx_embedder_latency_under_30ms_and_zero_idle_cpu():
         time.perf_counter() - t0
     )
     assert idle_cores < 0.05, f"ONNX idle CPU too high: {idle_cores:.3f} cores"
+
+
+def test_expand_template_avoids_duplicate_percent():
+    phrases = _expand_template_for_embedding(
+        "set [the] brightness to {level} [percent]",
+        {"level": SlotSpec(type="percent")},
+    )
+    assert phrases == ["set the brightness to 50 percent"]
+    phrases_plain = _expand_template_for_embedding(
+        "set volume to {level}",
+        {"level": SlotSpec(type="percent")},
+    )
+    assert phrases_plain == ["set volume to 50 percent"]

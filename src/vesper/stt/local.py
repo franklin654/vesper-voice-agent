@@ -112,7 +112,7 @@ def _expand_literal_template(template: str) -> list[str]:
         with_opt = re.sub(r"\[([^\]]+)\]", r"\1", v)
         without_opt = re.sub(r"\[[^\]]+\]", "", v)
         for cand in (without_opt, with_opt):
-            clean = re.sub(r"\s+", " ", cand).strip()
+            clean = re.sub(r"\s+", " ", cand.replace("-", " ")).strip()
             if clean:
                 out.append(clean)
     return list(dict.fromkeys(out))
@@ -123,7 +123,10 @@ def _slot_expansions(
 ) -> list[str]:
     st = spec.type
     if st == "enum":
-        return [v.lower() for v in spec.values[:12]]
+        return [
+            re.sub(r"\s+", " ", v.lower().replace("-", " ")).strip()
+            for v in spec.values[:12]
+        ]
     if st == "percent":
         return list(_COMMON_PERCENTS)
     if st == "duration":
@@ -156,7 +159,8 @@ def build_phrases(
 ) -> list[str]:
     """Build capped closed-grammar phrase list from Tier-1 templates + index names + `[unk]`."""
     fixed: list[str] = []
-    slotted: list[str] = []
+    slotted_single: list[str] = []
+    slotted_multi: list[str] = []
 
     for intent in intents:
         for ex in intent.definition.examples:
@@ -178,9 +182,9 @@ def build_phrases(
                 vals = _slot_expansions(spec, entity_names, per_entity_limit)
                 if not vals:
                     continue
-                for v in variants[:1]:
+                for v in variants[:2]:
                     for val in vals:
-                        slotted.append(
+                        slotted_single.append(
                             re.sub(r"\s+", " ", v.replace(f"{{{sname}}}", val)).strip()
                         )
             else:
@@ -195,7 +199,7 @@ def build_phrases(
                 base = variants[0]
                 for a in v1:
                     for b in v2:
-                        slotted.append(
+                        slotted_multi.append(
                             re.sub(
                                 r"\s+",
                                 " ",
@@ -221,7 +225,7 @@ def build_phrases(
         "the second one",
         "the last one",
     ]
-    ordered = list(dict.fromkeys(fixed + prompt_words + slotted))
+    ordered = list(dict.fromkeys(fixed + prompt_words + slotted_single + slotted_multi))
     cap = max(1, max_phrases - 1)  # reserve 1 slot for [unk]
     trimmed = [p for p in ordered if p and p != UNK_TOKEN][:cap]
     trimmed.append(UNK_TOKEN)
@@ -389,20 +393,35 @@ class LocalCommandRecognizer(Protocol):
 class _VoskSession:
     def __init__(self, rec: Any) -> None:
         self._rec = rec
+        self._texts: list[str] = []
+        self._words: list[WordConfidence] = []
+
+    def _absorb(self, payload_json: str) -> str:
+        data = json.loads(payload_json or "{}")
+        text = str(data.get("text", "")).strip()
+        if text:
+            self._texts.append(text)
+        for w in data.get("result") or []:
+            self._words.append(
+                WordConfidence(
+                    word=str(w.get("word", "")), conf=float(w.get("conf", 0.0))
+                )
+            )
+        return text
 
     def accept_pcm(self, pcm_bytes: bytes) -> str:
-        self._rec.AcceptWaveform(pcm_bytes)
+        if self._rec.AcceptWaveform(pcm_bytes):
+            self._absorb(self._rec.Result())
+            return " ".join(self._texts)
         partial = json.loads(self._rec.PartialResult() or "{}")
-        return str(partial.get("partial", ""))
+        cur = str(partial.get("partial", "")).strip()
+        if self._texts and cur:
+            return f"{' '.join(self._texts)} {cur}"
+        return cur or " ".join(self._texts)
 
     def finalize(self) -> tuple[str, list[WordConfidence]]:
-        data = json.loads(self._rec.FinalResult() or "{}")
-        text = str(data.get("text", "")).strip()
-        words = [
-            WordConfidence(word=str(w.get("word", "")), conf=float(w.get("conf", 0.0)))
-            for w in (data.get("result") or [])
-        ]
-        return text, words
+        self._absorb(self._rec.FinalResult())
+        return " ".join(self._texts).strip(), list(self._words)
 
 
 class VoskCommandRecognizer:
@@ -494,9 +513,13 @@ class OfflineOpenRecognizer:
                 "offline_unavailable",
                 source="offline",
             )
-        arr = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+        arr = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32)
         if arr.size == 0:
             return SttResult(None, "no_speech", source="offline")
+        peak = float(np.max(np.abs(arr)))
+        if 0.0 < peak < 4000.0:
+            arr = np.clip(arr * (16000.0 / peak), -32768.0, 32767.0)
+        arr = arr / 32768.0
         segments, _info = model.transcribe(arr, beam_size=1, language="en")
         text = " ".join(
             seg.text.strip() for seg in segments if seg.text.strip()

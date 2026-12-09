@@ -45,6 +45,8 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
+import numpy as np
+
 from ..bus import EventBus
 from ..config import Config
 from ..protocol import Event, EventType
@@ -59,7 +61,7 @@ from .local import (
     local_stt_pool,
 )
 from .sarvam import FRAME_MS, EarlyCloudSession, _to_pcm_bytes
-from .vad import Vad
+from .vad import CausalSoftAgc, Vad
 
 log = logging.getLogger(__name__)
 
@@ -135,6 +137,7 @@ class HybridStt:
         self._on_turn_active = on_turn_active
         self._degraded = False
         self._prepared_early: EarlyCloudSession | None = None
+        self._agc = CausalSoftAgc()
 
     @property
     def degraded(self) -> bool:
@@ -264,6 +267,7 @@ class HybridStt:
         """Run VAD + local closed-grammar recognizer frame-by-frame until speech_end or hard cap."""
         loop = asyncio.get_running_loop()
         self.vad.reset()
+        self._agc.reset()
         session = self.local.start_session()
         wait_s = (
             self.cfg.timeouts.no_speech_s if no_speech_s is None else float(no_speech_s)
@@ -272,12 +276,19 @@ class HybridStt:
         speech_started = False
         speech_ended = False
         last_partial = ""
+        raw_peak = 0
+        raw_frames: list[bytes] = []
 
         async def _process_frame(raw_frame: Any) -> None:
-            nonlocal speech_started, speech_ended, last_partial
+            nonlocal speech_started, speech_ended, last_partial, raw_peak
             pcm = _to_pcm_bytes(raw_frame)
-            buf.append(pcm)
-            events = self.vad.feed(pcm)
+            raw_frames.append(pcm)
+            raw_arr = np.frombuffer(pcm, dtype=np.int16)
+            if raw_arr.size:
+                raw_peak = max(raw_peak, int(np.max(np.abs(raw_arr))))
+            leveled = self._agc.process(pcm)
+            buf.append(leveled)
+            events = self.vad.feed(leveled)
             for ev in events:
                 if ev.kind == "speech_start" and not speech_started:
                     speech_started = True
@@ -288,7 +299,7 @@ class HybridStt:
                     if trace is not None and "speech_end" not in trace.marks:
                         trace.mark("speech_end")
             partial = await loop.run_in_executor(
-                local_stt_pool, session.accept_pcm, pcm
+                local_stt_pool, session.accept_pcm, leveled
             )
             if partial and partial != last_partial:
                 last_partial = partial
@@ -333,12 +344,40 @@ class HybridStt:
             )
 
         text, words = await loop.run_in_executor(local_stt_pool, session.finalize)
-        if trace is not None:
-            trace.mark("local_final")
         decision = await evaluate_local_result(
             text,
             words,
             confidence_floor=self.confidence_floor,
             tier1_matches=self.tier1_matches,
         )
+        # Quiet desk/laptop mics (<-18 dBFS) can have soft word onset before causal AGC settles;
+        # one fast (~30 ms) peak-normalized pass recovers short 1-word commands cleanly.
+        if (
+            not decision.accepted
+            and decision.reason in ("empty", "low_confidence")
+            and 0 < raw_peak < 4000
+        ):
+            arr = np.frombuffer(b"".join(raw_frames), dtype=np.int16)
+            norm_pcm = (
+                np.clip(arr.astype(np.float32) * (16000.0 / raw_peak), -32768, 32767)
+                .astype(np.int16)
+                .tobytes()
+            )
+
+            def _retry_decode() -> tuple[str, list]:
+                s2 = self.local.start_session()
+                s2.accept_pcm(norm_pcm)
+                return s2.finalize()
+
+            text2, words2 = await loop.run_in_executor(local_stt_pool, _retry_decode)
+            decision2 = await evaluate_local_result(
+                text2,
+                words2,
+                confidence_floor=self.confidence_floor,
+                tier1_matches=self.tier1_matches,
+            )
+            if decision2.accepted:
+                decision = decision2
+        if trace is not None:
+            trace.mark("local_final")
         return decision, True, buf.at_cap
