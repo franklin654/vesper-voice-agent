@@ -92,9 +92,13 @@ def test_desktop_selection_and_missing_backend_stubs(caplog):
     assert detect_desktop(env_desktop="sway") == "sway"
     assert detect_desktop(override="kde", env_desktop="ubuntu:GNOME") == "kde"
 
-    desk, backends = select_backend(env_desktop="ubuntu:GNOME")
+    desk, backends = select_backend(env_desktop="ubuntu:GNOME", has_backlight=True)
     assert desk == "gnome"
-    assert not backends.has("audio") and not backends.has("media")
+    assert backends.has("audio") and backends.has("media") and backends.has("windows")
+
+    desk_sway, backends_sway = select_backend(env_desktop="sway")
+    assert desk_sway == "sway"
+    assert not backends_sway.has("audio") and not backends_sway.has("media")
 
 
 @pytest.mark.parametrize(
@@ -365,7 +369,7 @@ async def test_unsupported_desktop_shrinks_agent_tools_and_stubs_handlers(
 ):
     with caplog.at_level(logging.WARNING, logger="vesper.handlers.registry"):
         db, reg, disp, _store, _calls, missing, _cfg = await _make_system_env(
-            tmp_path, desktop="ubuntu:GNOME"
+            tmp_path, desktop="sway"
         )
     try:
         assert "volume.up" in missing
@@ -376,7 +380,7 @@ async def test_unsupported_desktop_shrinks_agent_tools_and_stubs_handlers(
         assert "volume.up" not in agent_ids and "media.pause" not in agent_ids
 
         # Router can still invoke stubbed handler and get a clear message
-        res = await disp.call("volume.up", {}, Turn(id="t-gnome"))
+        res = await disp.call("volume.up", {}, Turn(id="t-sway"))
         assert not res.ok and "isn't supported on this desktop" in res.summary
 
         # capability_missing logged once per missing adapter (not once per handler)

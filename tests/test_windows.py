@@ -312,13 +312,13 @@ async def test_window_intents_validate_and_route_ambiguity(tmp_path):
 
 async def test_unsupported_desktop_hides_window_tools(tmp_path):
     db, reg, disp, _wm, _bus, _sreg, missing = await _make_window_env(
-        tmp_path, desktop="ubuntu:GNOME"
+        tmp_path, desktop="sway"
     )
     try:
         assert "windows.list" in missing
         assert "window.close" in missing
         assert reg.agent_tools_for_profile("core") == []
-        res = await disp.call("windows.list", {}, Turn(id="t-gnome"))
+        res = await disp.call("windows.list", {}, Turn(id="t-sway"))
         assert not res.ok and "isn't supported on this desktop" in res.summary
     finally:
         await db.close()

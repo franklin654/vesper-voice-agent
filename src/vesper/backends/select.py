@@ -71,12 +71,18 @@ def select_backend(
     has_backlight: bool | None = None,
     windows: WindowManager | None = None,
 ) -> tuple[str | None, Backends]:
-    """Return `(desktop_name, Backends)`. Only KDE is built; unknown/other returns empty Backends."""
+    """Return `(desktop_name, Backends)`. KDE and GNOME are built; unknown/other returns empty Backends."""
     desktop = detect_desktop(override=override, env_desktop=env_desktop)
     if desktop == "kde":
         from .kde import build_kde_backends
 
         return desktop, build_kde_backends(
+            runner=runner, has_backlight=has_backlight, windows=windows
+        )
+    if desktop == "gnome":
+        from .gnome import build_gnome_backends
+
+        return desktop, build_gnome_backends(
             runner=runner, has_backlight=has_backlight, windows=windows
         )
     return desktop, Backends(desktop=desktop)
