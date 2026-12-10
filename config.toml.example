@@ -112,7 +112,7 @@ replay_pace_factor = 0.0                # 0 = burst; >0 = Nx real time
 [speaker]
 model = "models/speaker/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
 voiceprint_path = "~/.local/state/vesper/voiceprint.npz"
-threshold = 0.55                        # provisional; gated by features.speaker_verify
+threshold = 0.45                        # calibrated (ADR 0005); gated by features.speaker_verify
 min_audio_s = 1.0
 
 [aliases.apps]

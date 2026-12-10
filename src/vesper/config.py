@@ -249,7 +249,7 @@ class SpeakerConfig(BaseModel):
 
     model: str = "models/speaker/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
     voiceprint_path: Path = Path("~/.local/state/vesper/voiceprint.npz")
-    threshold: float = 0.55  # provisional until real-voice EER calibration on dev PC
+    threshold: float = 0.45  # calibrated on real-voice EER eval (ADR 0005)
     min_audio_s: float = 1.0
 
 

@@ -196,7 +196,7 @@ class SpeakerVerifier:
         model_path: str | Path,
         voiceprint_path: str | Path,
         *,
-        threshold: float = 0.55,
+        threshold: float = 0.45,
         min_audio_s: float = 1.0,
         sample_rate: int = DEFAULT_SAMPLE_RATE,
     ) -> None:
