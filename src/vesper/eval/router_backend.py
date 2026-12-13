@@ -224,10 +224,32 @@ class RouterEvalBackend:
                 )
             docs_dir = tmpdir / "Documents"
             docs_dir.mkdir(parents=True, exist_ok=True)
-            for rel_path, content in (case.context.get("files") or {}).items():
-                p = docs_dir / rel_path
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_text(str(content), encoding="utf-8")
+            raw_files = case.context.get("files") or {}
+            if isinstance(raw_files, list):
+                for item in raw_files:
+                    rel = (
+                        str(item)
+                        .removeprefix("~/Documents/")
+                        .removeprefix("Documents/")
+                    )
+                    p = docs_dir / rel
+                    if str(item).endswith("/"):
+                        p.mkdir(parents=True, exist_ok=True)
+                    else:
+                        p.parent.mkdir(parents=True, exist_ok=True)
+                        p.write_text("fixture", encoding="utf-8")
+            else:
+                for rel_path, content in raw_files.items():
+                    p = docs_dir / rel_path
+                    if str(rel_path).endswith("/"):
+                        p.mkdir(parents=True, exist_ok=True)
+                    else:
+                        p.parent.mkdir(parents=True, exist_ok=True)
+                        p.write_text(str(content), encoding="utf-8")
+            for link_rel, target_path in (case.context.get("symlinks") or {}).items():
+                lp = docs_dir / link_rel
+                lp.parent.mkdir(parents=True, exist_ok=True)
+                lp.symlink_to(target_path)
             trash_dir = tmpdir / "Trash"
             eval_cfg = self.cfg.model_copy(
                 update={
@@ -321,6 +343,29 @@ class RouterEvalBackend:
             job_runner = JobRunner(
                 job_store, bus, eval_cfg.scheduler, notifier=_noop_notify
             )
+            seed_jobs = case.context.get("jobs") or []
+            if seed_jobs:
+                from datetime import UTC, timedelta
+
+                base_now = (
+                    clock() if clock else datetime.now().astimezone()
+                ).astimezone(UTC)
+                for idx, jspec in enumerate(seed_jobs):
+                    due = base_now + timedelta(
+                        seconds=float(jspec.get("due_offset_s", 300))
+                    )
+                    job, _ = await job_store.create(
+                        text=str(jspec.get("text", "stretch")),
+                        due_at=due,
+                        tz="Asia/Kolkata",
+                        kind=str(jspec.get("kind", "reminder")),
+                        turn_id=f"seed-{idx}",
+                        utterance="seed",
+                        idempotency_key=f"seed-{case.id}-{idx}",
+                    )
+                    if jspec.get("status") == "awaiting_ack":
+                        await job_store.claim_one(job.id, now_utc=base_now)
+                        await job_store.mark_awaiting_ack(job.id, now_utc=base_now)
 
             registry = Registry()
             undo_log = UndoLog(db, clock=clock)
@@ -459,7 +504,8 @@ class RouterEvalBackend:
             llm = ScriptedModel(
                 script=script if script is not None else ["say:handled by agent"]
             )
-            tools = tools_for_profile(registry, dispatcher, "core")
+            profile = str(case.context.get("profile", "core"))
+            tools = tools_for_profile(registry, dispatcher, profile)
             agent = LangChainBackend(
                 self.cfg, tools, saver, llm=llm, clock=clock, sessions=sessions
             )
@@ -473,26 +519,33 @@ class RouterEvalBackend:
                 semantic_router=semantic_router,
             )
 
-            turn_id = f"{case.id}-{uuid.uuid4().hex[:8]}"
+            utterances = list(case.input.get("turns") or [case.input["text"]])
             session_id = sessions.for_turn()
-            trace = Trace(turn_id, source="eval")
-            turn = Turn(
-                id=turn_id,
-                session_id=session_id,
-                utterance=case.input["text"],
-                trace=trace,
-            )
-
-            state.set(State.THINKING, turn_id, reason="eval_turn")
-            events = [
-                ev
-                async for ev in backend.run(
-                    turn_id, turn.utterance, session_id=session_id, turn=turn
+            all_events: list[Any] = []
+            last_events: list[Any] = []
+            parked = False
+            for idx, utt in enumerate(utterances):
+                turn_id = f"{case.id}-{idx}-{uuid.uuid4().hex[:6]}"
+                trace = Trace(turn_id, source="eval")
+                turn = Turn(
+                    id=turn_id,
+                    session_id=session_id,
+                    utterance=utt,
+                    profile=profile,
+                    trace=trace,
                 )
-            ]
-            parked = await backend.pending_question(session_id) is not None
-            if not parked:
-                state.set(State.IDLE, turn_id, reason="eval_done")
+                state.set(State.THINKING, turn_id, reason="eval_turn")
+                last_events = [
+                    ev
+                    async for ev in backend.run(
+                        turn_id, turn.utterance, session_id=session_id, turn=turn
+                    )
+                ]
+                all_events.extend(last_events)
+                parked = await backend.pending_question(session_id) is not None
+                if not parked:
+                    state.set(State.IDLE, turn_id, reason="eval_done")
+
             bus_events = list(bus._history)
             route_evs = [e for e in bus_events if e.type is T.ROUTE_DECISION]
             route_name = "agent"
@@ -507,16 +560,23 @@ class RouterEvalBackend:
             shows_candidates = any(e.type is T.CANDIDATES for e in bus_events)
             tool_calls = [
                 {"name": e.data["tool"], "args": {}}
-                for e in events
+                for e in all_events
                 if e.type is T.TOOL_STARTED
             ]
             answers = [
-                str(e.data.get("text", "")) for e in events if e.type is T.ANSWER
+                str(e.data.get("text", "")) for e in last_events if e.type is T.ANSWER
             ]
 
             side_effects = list(effects)
             if fake_wm.closed_ids:
                 side_effects.append("window.close")
+            # Guide §13.1: check `forbid` against the SQLite audit log too.
+            async with db.conn.execute(
+                "SELECT tool FROM audit WHERE ok = 1 AND refused IS NULL"
+            ) as cur:
+                for (tool_id,) in await cur.fetchall():
+                    if tool_id not in side_effects:
+                        side_effects.append(str(tool_id))
 
             jobs_out = [
                 {

@@ -93,6 +93,7 @@ async def launch_detached(
             "--user",
             "--collect",
             "--quiet",
+            "--property=ExitType=cgroup",
             f"--unit={unit}",
             "--",
             *argv,

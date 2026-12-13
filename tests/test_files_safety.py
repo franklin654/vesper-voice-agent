@@ -524,3 +524,34 @@ async def test_three_step_offline_demo_and_working_set_ttl_and_partials(tmp_path
         assert env["ws"].candidates == []
     finally:
         await env["db"].close()
+
+
+async def test_files_open_and_reveal_pass_argv_list_with_cgroup_exit_type(tmp_path):
+    env = await _make_files_env(tmp_path)
+    try:
+        note = env["docs"] / "notes.txt"
+        note.write_text("hello", encoding="utf-8")
+        await env["store"].refresh_all(full=True)
+        hits = await env["store"].search("file", "notes")
+        assert hits
+        fid = hits[0].entity.id
+
+        env["launched"].clear()
+        r_open = await env["disp"].call(
+            "files.open", {"file_id": fid}, Turn(id="t-open")
+        )
+        assert r_open.ok
+        assert env["launched"][0][0] == "systemd-run"
+        assert "--property=ExitType=cgroup" in env["launched"][0]
+        assert env["launched"][0][-2:] == ["xdg-open", str(note.resolve())]
+
+        env["launched"].clear()
+        r_rev = await env["disp"].call(
+            "files.reveal", {"file_id": fid}, Turn(id="t-rev")
+        )
+        assert r_rev.ok
+        assert env["launched"][0][0] == "systemd-run"
+        assert "--property=ExitType=cgroup" in env["launched"][0]
+        assert env["launched"][0][-2:] == ["xdg-open", str(note.parent.resolve())]
+    finally:
+        await env["db"].close()

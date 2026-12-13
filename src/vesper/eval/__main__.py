@@ -74,9 +74,13 @@ def main() -> int:
         if line is not None:
             print(line)
     by_cat = Counter((case.category, status) for case, status, _ in results)
+    wrong_actions = sum(
+        1 for _, status, note in results if status == "fail" and "forbidden" in note
+    )
     print(
         f"\n{len(results)} cases: "
         + ", ".join(f"{n} {s}" for s, n in sorted(by_status.items()))
+        + f" (wrong_actions={wrong_actions})"
     )
     for (cat, status), n in sorted(by_cat.items()):
         print(f"  {cat:12} {status:6} {n}")

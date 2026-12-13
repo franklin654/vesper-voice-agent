@@ -121,6 +121,11 @@ class Popup(QWidget):
         self.actions_layout.setSpacing(4)
         self.actions_box.setVisible(False)
 
+        self.status_label = QLabel("")
+        self.status_label.setWordWrap(True)
+        self.status_label.setMaximumWidth(540)
+        self.status_label.setVisible(False)
+
         self.container = QWidget(self)
         inner = QVBoxLayout(self.container)
         inner.setContentsMargins(18, 12, 18, 14)
@@ -128,6 +133,7 @@ class Popup(QWidget):
         inner.addWidget(self.badge)
         inner.addWidget(self.label)
         inner.addWidget(self.actions_box)
+        inner.addWidget(self.status_label)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -150,6 +156,24 @@ class Popup(QWidget):
         self.label.setStyleSheet(
             "color: #f8fafc; font-size: 16px; background: transparent; border: none;"
         )
+        self.status_label.setStyleSheet(
+            "color: #94a3b8; font-size: 13px; background: transparent; border: none; "
+            "padding-top: 4px;"
+        )
+
+    def _clear_status(self) -> None:
+        self.status_label.setText("")
+        self.status_label.setVisible(False)
+
+    def set_live_transcript(self, text: str, *, final: bool = False) -> None:
+        """Render a live transcript subtitle below active prompt buttons without clearing them."""
+        cleaned = text.strip()
+        if not cleaned:
+            return
+        prefix = "Heard: " if final else "Listening: "
+        self.status_label.setText(f"{prefix}{cleaned}")
+        self.status_label.setVisible(True)
+        self._reposition()
 
     def _clear_actions(self) -> None:
         while self.actions_layout.count():
@@ -158,6 +182,7 @@ class Popup(QWidget):
             if w is not None:
                 w.deleteLater()
         self.actions_box.setVisible(False)
+        self._clear_status()
 
     def _reposition(self) -> None:
         self.adjustSize()
@@ -333,6 +358,7 @@ class VesperOverlayClient:
         self.notify_bin = shutil.which("notify-send")
         self.last_seq: int | None = None
         self._connected = False
+        self._state = "IDLE"
         self._last_question = ""
         self._stt_degraded = False
 
@@ -398,6 +424,7 @@ class VesperOverlayClient:
             self._reconnect_timer.start(RECONNECT_MS)
 
     def _set_state(self, state: str) -> None:
+        self._state = state
         color = STATE_COLORS.get(state, STATE_COLORS["disconnected"])
         self.tray.setIcon(make_dot_icon(color))
         self.tray.setToolTip(f"Vesper: {state}")
@@ -473,13 +500,27 @@ class VesperOverlayClient:
                     accent=STATE_COLORS["CONVERSATION"],
                 )
         elif t == "transcript_partial":
-            src = d.get("source", "cloud")
-            badge = "LISTENING ☁" if src == "cloud" else "LISTENING"
-            self._display(badge, d["text"], accent=STATE_COLORS["LISTENING"])
+            if (
+                not self.use_notify
+                and self._state == "AWAITING_REPLY"
+                and self.popup.actions_box.isVisible()
+            ):
+                self.popup.set_live_transcript(d["text"], final=False)
+            else:
+                src = d.get("source", "cloud")
+                badge = "LISTENING ☁" if src == "cloud" else "LISTENING"
+                self._display(badge, d["text"], accent=STATE_COLORS["LISTENING"])
         elif t == "transcript_final":
-            src = d.get("source", "cloud")
-            badge = "HEARD ☁" if src == "cloud" else "HEARD"
-            self._display(badge, d["text"], accent=STATE_COLORS["THINKING"])
+            if (
+                not self.use_notify
+                and self._state == "AWAITING_REPLY"
+                and self.popup.actions_box.isVisible()
+            ):
+                self.popup.set_live_transcript(d["text"], final=True)
+            else:
+                src = d.get("source", "cloud")
+                badge = "HEARD ☁" if src == "cloud" else "HEARD"
+                self._display(badge, d["text"], accent=STATE_COLORS["THINKING"])
         elif t == "health":
             if d.get("component") == "stt":
                 degraded = d.get("status") == "degraded"
@@ -571,12 +612,21 @@ class VesperOverlayClient:
                 linger_ms=ANSWER_LINGER_MS,
             )
         elif t == "error":
-            self._display(
-                "ERROR",
-                d.get("message") or d["code"],
-                accent="#f87171",
-                linger_ms=ANSWER_LINGER_MS,
-            )
+            if (
+                not self.use_notify
+                and d.get("code") == "unrecognized_reply"
+                and self.popup.actions_box.isVisible()
+            ):
+                self.popup.set_live_transcript(
+                    d.get("message") or "Didn't catch that — try again.", final=True
+                )
+            else:
+                self._display(
+                    "ERROR",
+                    d.get("message") or d["code"],
+                    accent="#f87171",
+                    linger_ms=ANSWER_LINGER_MS,
+                )
 
     def _send_ptt(self) -> None:
         self._send_cmd("push_to_talk", {"action": "toggle"})

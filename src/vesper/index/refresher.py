@@ -66,40 +66,47 @@ class IndexRefresher:
         self._last_app_refresh = 0.0
         self._last_file_refresh = 0.0
 
+    async def _run_step(self, name: str, fn: object, *, full: bool = False) -> bool:
+        """Execute one child index refresh, isolating errors and emitting degraded health."""
+        try:
+            await fn(full=full)  # type: ignore[operator]
+            return True
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("index refresh failed for %s; serving previous data", name)
+            self.bus.emit(
+                Event(
+                    type=EventType.HEALTH,
+                    data={
+                        "component": "index",
+                        "status": "degraded",
+                        "index": name,
+                    },
+                )
+            )
+            return False
+
     async def refresh_once(
         self, *, include_apps: bool = True, full: bool = False
     ) -> bool:
-        """Run one safe refresh cycle. Returns True if all refreshed indexes succeeded."""
+        """Run one safe refresh cycle (fast app/bookmark indexes first). Returns True if all succeeded."""
         ok = True
-        steps: list[tuple[str, object]] = [
-            ("recents", self.store.recents.refresh),
-            ("files", self.store.files.refresh),
-            ("music", self.store.music.refresh),
-        ]
+        steps: list[tuple[str, object]] = []
         if include_apps:
             steps.append(("apps", self.store.apps.refresh))
             steps.append(("bookmarks", self.store.bookmarks.refresh))
+        steps.extend(
+            [
+                ("recents", self.store.recents.refresh),
+                ("files", self.store.files.refresh),
+                ("music", self.store.music.refresh),
+            ]
+        )
 
         for name, fn in steps:
-            try:
-                await fn(full=full)  # type: ignore[operator]
-            except asyncio.CancelledError:
-                raise
-            except Exception:
+            if not await self._run_step(name, fn, full=full):
                 ok = False
-                log.exception(
-                    "index refresh failed for %s; serving previous data", name
-                )
-                self.bus.emit(
-                    Event(
-                        type=EventType.HEALTH,
-                        data={
-                            "component": "index",
-                            "status": "degraded",
-                            "index": name,
-                        },
-                    )
-                )
 
         now = time.monotonic()
         self._last_file_refresh = now
@@ -115,7 +122,13 @@ class IndexRefresher:
         return ok
 
     async def loop(self, shutdown: asyncio.Event) -> None:
-        """Daemon background loop: waits startup_delay_s, then refreshes on schedule."""
+        """Daemon background loop: warms fast AppIndex immediately, then runs full schedule."""
+        if shutdown.is_set():
+            return
+        # Populate AppIndex right away (~5 ms) so app.open never waits on large file crawls.
+        if await self._run_step("apps", self.store.apps.refresh, full=False):
+            self._last_app_refresh = time.monotonic()
+
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(shutdown.wait(), timeout=self.startup_delay_s)
         if shutdown.is_set():

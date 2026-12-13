@@ -110,7 +110,7 @@ class Tier1Router:
             ok = True
             for slot_name, raw_val in raw_slots.items():
                 outcome = await self.slots.resolve(raw_val, intent.slots[slot_name])
-                if isinstance(outcome, Unresolved):
+                if not isinstance(outcome, Resolved):
                     ok = False
                     break
             if ok:

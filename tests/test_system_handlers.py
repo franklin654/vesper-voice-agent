@@ -277,6 +277,7 @@ async def test_all_system_handlers_argv_summaries_and_inverses(tmp_path, monkeyp
         res_app = await disp.call("app.open", {"app_id": "app:firefox"}, Turn(id="t-5"))
         assert res_app.ok and res_app.summary == "Opened Firefox."
         assert calls[0][0][0] == "systemd-run" and "gio" in calls[0][0]
+        assert "--property=ExitType=cgroup" in calls[0][0]
 
         # Web search & open_site & unsafe url refusal
         calls.clear()

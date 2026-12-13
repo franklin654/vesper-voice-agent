@@ -301,7 +301,7 @@ class HybridStt:
             partial = await loop.run_in_executor(
                 local_stt_pool, session.accept_pcm, leveled
             )
-            if partial and partial != last_partial:
+            if partial and partial != last_partial and "[unk]" not in partial:
                 last_partial = partial
                 try:
                     on_partial(partial, source="local")

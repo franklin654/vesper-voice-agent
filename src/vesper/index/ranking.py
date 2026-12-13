@@ -112,6 +112,8 @@ def score_entity(
 
     best = 0.0
     exact = False
+    q_compact = q_norm.replace(" ", "")
+    q_tokens = q_norm.split()
     for cand in candidates:
         if not cand:
             continue
@@ -119,11 +121,29 @@ def score_entity(
             exact = True
             best = 100.0
             break
+        if len(q_tokens) >= 2 and q_compact == cand.replace(" ", ""):
+            best = max(best, 98.0)
+            continue
         wr = fuzz.WRatio(q_norm, cand)
         tsr = fuzz.token_set_ratio(q_norm, cand)
         # Blend WRatio and token_set_ratio so partial-token matches rank well without
         # falsely hitting 100 on non-exact strings.
         blended = min(98.0, 0.65 * wr + 0.35 * tsr)
+        # Guard against a single incidental word in a long phrase matching a short alias
+        # (e.g. "bottom got media file" vs alias "media").
+        c_tokens = cand.split()
+        if len(q_tokens) >= 2 and c_tokens:
+            covered = sum(
+                1
+                for qt in q_tokens
+                if any(
+                    qt == ct or (len(qt) >= 3 and qt in ct) or fuzz.ratio(qt, ct) >= 80
+                    for ct in c_tokens
+                )
+            )
+            cov = covered / len(q_tokens)
+            if cov < 0.5:
+                blended = min(blended, 55.0 + 40.0 * cov)
         best = max(best, blended)
 
     if not exact and best > 0.0:

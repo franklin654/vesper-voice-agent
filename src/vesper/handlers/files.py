@@ -401,7 +401,7 @@ def register_file_handlers(
             return Result.error_(f"Refused: {exc}.")
         if _is_executable_or_launcher(real):
             return Result.error_("Refused to open an executable or launcher file.")
-        await launch_detached("xdg-open", str(real), runner=runner)
+        await launch_detached(["xdg-open", str(real)], runner=runner)
         working_set.touch_file(ent)
         await store.recents.record_use(ent)
         return Result(ok=True, data={"file_id": ent.id}, summary=f"Opened {real.name}.")
@@ -414,7 +414,7 @@ def register_file_handlers(
         except PathDenied as exc:
             return Result.error_(f"Refused: {exc}.")
         parent = resolve_allowed(real.parent, roots, deny_paths, deny_names)
-        await launch_detached("xdg-open", str(parent), runner=runner)
+        await launch_detached(["xdg-open", str(parent)], runner=runner)
         working_set.touch_file(ent)
         return Result(
             ok=True,

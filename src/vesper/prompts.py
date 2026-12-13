@@ -67,7 +67,14 @@ from .state import StateMachine
 DEFAULT_VOCAB_PATH = Path(__file__).resolve().parents[2] / "intents" / "prompts.yaml"
 
 _CLEAN_RE = re.compile(r"[^\w\s']")
-_SELECT_NUM_RE = re.compile(r"^(?:number\s+|option\s+|#)?(\d+)$")
+_SELECT_NUM_RE = re.compile(
+    r"^(?:number\s+|option\s+|item\s+|#)?(\d+)(?:st|nd|rd|th)?$"
+)
+_SELECT_LEAD_RE = re.compile(
+    r"^(?:please|pick|select|choose|open|use|take|go\s+with|give\s+me|i\s+want|"
+    r"i'll\s+take|the|number|option|item)\s+"
+)
+_SELECT_TAIL_RE = re.compile(r"\s+(?:please|thanks|thank\s+you|one)$")
 
 
 class PromptAborted(Exception):
@@ -242,11 +249,26 @@ class Prompts:
     async def _voice_loop(self, prompt: PendingPrompt) -> None:
         """Listen for a spoken reply; re-listen once if unrecognized, then cancel."""
         assert self._listen_reply is not None
-        for _attempt in range(2):
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + max(1.0, prompt.expires_s)
+        for attempt in range(2):
             if prompt.future.done():
                 return
+            remaining = deadline - loop.time()
+            if remaining <= 0.5:
+                return
+            if attempt == 0:
+                attempt_budget = min(remaining, max(3.0, prompt.expires_s * 0.6))
+            else:
+                attempt_budget = max(1.0, remaining - 0.5)
             try:
-                spoken = await self._listen_reply(prompt.turn_id)
+                try:
+                    spoken = await self._listen_reply(
+                        prompt.turn_id,
+                        timeout_s=attempt_budget,  # type: ignore[call-arg]
+                    )
+                except TypeError:
+                    spoken = await self._listen_reply(prompt.turn_id)
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001
@@ -257,6 +279,17 @@ class Prompts:
                 return
             if self.on_transcript(spoken):
                 return
+            if attempt == 0 and not prompt.future.done():
+                self.bus.emit(
+                    Event(
+                        type=EventType.PARTIAL,
+                        turn_id=prompt.turn_id,
+                        data={
+                            "text": "Didn't catch that — try again.",
+                            "source": "local",
+                        },
+                    )
+                )
         # Still unrecognized after one retry -> cancel (never counts as yes).
         if not prompt.future.done():
             prompt.future.set_result(None)
@@ -310,22 +343,60 @@ class Prompts:
                 if opt is not None:
                     prompt.future.set_result(opt)
                     return True
+            matched = self._match_option_label(prompt.options, cleaned)
+            if matched is not None:
+                prompt.future.set_result(matched)
+                return True
             return False
 
         return False
 
     @staticmethod
-    def _parse_select_index(cleaned: str, ordinals: dict[str, int]) -> int | None:
+    def _strip_select_wrappers(cleaned: str) -> str:
+        s = cleaned
+        while True:
+            nxt = _SELECT_LEAD_RE.sub("", s).strip()
+            nxt = _SELECT_TAIL_RE.sub("", nxt).strip()
+            if nxt == s:
+                return s
+            s = nxt
+
+    @classmethod
+    def _parse_select_index(cls, cleaned: str, ordinals: dict[str, int]) -> int | None:
         m = _SELECT_NUM_RE.match(cleaned)
         if m:
             return int(m.group(1))
-        # Strip common wrappers: "the second one", "number two", "second one"
-        stripped = re.sub(r"^(?:the\s+|number\s+|option\s+)", "", cleaned)
-        stripped = re.sub(r"\s+one$", "", stripped).strip()
-        if stripped.isdigit():
-            return int(stripped)
+        stripped = cls._strip_select_wrappers(cleaned)
+        m2 = _SELECT_NUM_RE.match(stripped)
+        if m2:
+            return int(m2.group(1))
         if stripped in ordinals:
             return int(ordinals[stripped])
+        return None
+
+    @classmethod
+    def _match_option_label(
+        cls, options: list[dict[str, Any]], cleaned: str
+    ) -> dict[str, Any] | None:
+        """Match an unambiguous spoken candidate label when no index was given."""
+        query = cls._strip_select_wrappers(cleaned)
+        if len(query) < 3:
+            return None
+        exact: list[dict[str, Any]] = []
+        partial: list[dict[str, Any]] = []
+        q_tokens = set(query.split())
+        for opt in options:
+            label = _clean_phrase(str(opt.get("label", "")))
+            if not label:
+                continue
+            if label == query or label == cleaned:
+                exact.append(opt)
+            elif query in label or (q_tokens and q_tokens.issubset(set(label.split()))):
+                partial.append(opt)
+        if len(exact) == 1:
+            return exact[0]
+        if not exact and len(partial) == 1:
+            return partial[0]
         return None
 
     @staticmethod

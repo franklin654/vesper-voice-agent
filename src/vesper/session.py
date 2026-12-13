@@ -535,12 +535,19 @@ class Session:
             waiter.cancel()
         return await task
 
-    async def listen_for_reply(self, turn_id: str) -> str | None:
-        """Listen directly for a spoken follow-up to ask_user (no wake word needed)."""
+    async def listen_for_reply(
+        self, turn_id: str, *, timeout_s: float | None = None
+    ) -> str | None:
+        """Listen directly for a spoken follow-up to ask_user/prompts (no wake word needed)."""
         wake_q = self.hub.get("wake")
         if wake_q is not None:
             drain(wake_q)
         q = self.hub.subscribe("stt")
+        budget = (
+            min(float(timeout_s), float(self.cfg.timeouts.follow_up_s))
+            if timeout_s is not None
+            else self.cfg.timeouts.follow_up_s
+        )
         try:
 
             def on_partial(text: str, *, source: str = "cloud") -> None:
@@ -554,7 +561,7 @@ class Session:
 
             try:
                 result = await self.stt.transcribe(
-                    q, on_partial, None, no_speech_s=self.cfg.timeouts.follow_up_s
+                    q, on_partial, None, no_speech_s=budget
                 )
             except TypeError:
                 result = await self.stt.transcribe(q, on_partial, None)

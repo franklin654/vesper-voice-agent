@@ -36,6 +36,24 @@
       "description": "Launch an installed desktop application by its entity ID.",
       "model_name": "app_open"
     },
+    "apps.search": {
+      "args_schema": {
+        "properties": {
+          "query": {
+            "description": "Application name or keyword to search (for example 'browser', 'firefox', 'terminal').",
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "AppSearchArgs",
+        "type": "object"
+      },
+      "description": "Search installed desktop applications by name and return their entity IDs.",
+      "model_name": "search_apps"
+    },
     "brightness.down": {
       "args_schema": {
         "properties": {

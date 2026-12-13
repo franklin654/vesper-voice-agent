@@ -82,7 +82,8 @@ provided to you.
 - Ask the user a question (ask_user) only when a required detail is missing and cannot be inferred. Never invent file paths, names or times.
 - Each user message starts with the current date and time in square brackets. Use it for "today", "tomorrow" and similar.
 - Never say you did something unless a tool result says so.
-- To ask the user anything, you MUST call the ask_user tool. Never ask a question in plain text, and never end a plain-text reply with a question mark."""
+- To ask the user anything, you MUST call the ask_user tool. Never ask a question in plain text, and never end a plain-text reply with a question mark.
+  Example: if a required detail is missing, output only a tool call like ask_user(question="What would you like to search for?") with no plain-text reply."""
 
 MAX_MODEL_CALLS = 8
 MAX_SESSION_TOKENS = 90_000
@@ -176,7 +177,8 @@ class LangChainBackend(AgentBackend):
         ]
         self.agent = create_agent(
             model=llm if llm else make_llm(cfg),
-            tools=[*tools, ask_user],
+            # Put ask_user first so quantised local models reliably attend to it even with 13-25+ tools.
+            tools=[ask_user, *tools],
             system_prompt=SYSTEM_PROMPT,
             middleware=middleware,
             checkpointer=checkpointer,

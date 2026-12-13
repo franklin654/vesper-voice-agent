@@ -19,7 +19,8 @@ eval-audio:
 > uv run python -m vesper.eval.audio_eval
 
 eval-agent:
-> uv run python -m vesper.eval run --backend langchain
+> uv run python -m vesper.eval run --suite mechanics --backend langchain
+> uv run python -m vesper.eval run --suite behaviour --backend langchain
 
 lint: docs-check
 > uv run ruff check .

@@ -216,6 +216,7 @@ def build_app(
                     on_snooze_reminder,
                     on_start_command_session,
                     on_end_command_session,
+                    client_queue=queue,
                 )
         except WebSocketDisconnect:
             pass
@@ -269,12 +270,25 @@ def _handle(
     on_snooze_reminder: Callable[[str | None, int], Any] | None = None,
     on_start_command_session: Callable[[], Any] | None = None,
     on_end_command_session: Callable[[], Any] | None = None,
+    client_queue: asyncio.Queue[Event] | None = None,
 ) -> None:
     if cmd.type is CommandType.SUBMIT_TEXT:
         text = cmd.data.get("text", "")
         if state.get() == State.AWAITING_REPLY.value:
             if prompts is not None and prompts.has_pending():
-                prompts.on_transcript(text)
+                if (
+                    not prompts.on_transcript(text)
+                    and client_queue is not None
+                    and not client_queue.full()
+                ):
+                    client_queue.put_nowait(
+                        error(
+                            None,
+                            "unrecognized_reply",
+                            "Didn't understand that reply — try a number, yes/no, or cancel.",
+                            recoverable=True,
+                        )
+                    )
             else:
                 supervisor.reply(text)  # a typed line answers the pending question
         else:
