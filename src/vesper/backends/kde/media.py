@@ -61,55 +61,68 @@ class MprisMedia:
         self._prefer_dbus = (runner is run_cmd) if prefer_dbus is None else prefer_dbus
         self._last_playing: str | None = None
 
+    async def _dbus_pick_player(self, bus) -> tuple[str | None, str]:
+        from dbus_fast import Message, MessageType
+
+        reply = await bus.call(
+            Message(
+                destination="org.freedesktop.DBus",
+                path="/org/freedesktop/DBus",
+                interface="org.freedesktop.DBus",
+                member="ListNames",
+            )
+        )
+        if reply.message_type == MessageType.ERROR:
+            return None, "error"
+        names = [
+            n
+            for n in (reply.body[0] if reply.body else [])
+            if n.startswith(_MPRIS_PREFIX)
+        ]
+        if not names:
+            return "", ""
+
+        statuses: dict[str, str] = {}
+        chosen: str | None = None
+        for bus_name in names:
+            st = await bus.call(
+                Message(
+                    destination=bus_name,
+                    path=_MPRIS_PATH,
+                    interface=_PROPS_IFACE,
+                    member="Get",
+                    signature="ss",
+                    body=[_PLAYER_IFACE, "PlaybackStatus"],
+                )
+            )
+            status = ""
+            if st.message_type != MessageType.ERROR and st.body:
+                val = getattr(st.body[0], "value", st.body[0])
+                status = str(val)
+            statuses[bus_name] = status
+            if status == "Playing":
+                chosen = bus_name
+                self._last_playing = bus_name
+                break
+
+        if chosen is None:
+            if self._last_playing in names:
+                chosen = self._last_playing
+            else:
+                chosen = names[0]
+        return chosen, statuses.get(chosen, "")
+
     async def _dbus_action(self, method: str) -> str | None:
         from dbus_fast import Message, MessageType
         from dbus_fast.aio import MessageBus
 
         bus = await MessageBus().connect()
         try:
-            reply = await bus.call(
-                Message(
-                    destination="org.freedesktop.DBus",
-                    path="/org/freedesktop/DBus",
-                    interface="org.freedesktop.DBus",
-                    member="ListNames",
-                )
-            )
-            if reply.message_type == MessageType.ERROR:
-                return None
-            names = [
-                n
-                for n in (reply.body[0] if reply.body else [])
-                if n.startswith(_MPRIS_PREFIX)
-            ]
-            if not names:
-                return ""
-
-            chosen: str | None = None
-            for bus_name in names:
-                st = await bus.call(
-                    Message(
-                        destination=bus_name,
-                        path=_MPRIS_PATH,
-                        interface=_PROPS_IFACE,
-                        member="Get",
-                        signature="ss",
-                        body=[_PLAYER_IFACE, "PlaybackStatus"],
-                    )
-                )
-                if st.message_type != MessageType.ERROR and st.body:
-                    val = getattr(st.body[0], "value", st.body[0])
-                    if str(val) == "Playing":
-                        chosen = bus_name
-                        self._last_playing = bus_name
-                        break
-
+            chosen, _status = await self._dbus_pick_player(bus)
             if chosen is None:
-                if self._last_playing in names:
-                    chosen = self._last_playing
-                else:
-                    chosen = names[0]
-
+                return None
+            if chosen == "":
+                return ""
             res = await bus.call(
                 Message(
                     destination=chosen,
@@ -121,6 +134,50 @@ class MprisMedia:
             if res.message_type == MessageType.ERROR:
                 return None
             return chosen.removeprefix(_MPRIS_PREFIX)
+        finally:
+            bus.disconnect()
+
+    async def _dbus_now_playing(self) -> dict[str, str] | None:
+        from dbus_fast import Message, MessageType
+        from dbus_fast.aio import MessageBus
+
+        bus = await MessageBus().connect()
+        try:
+            chosen, status = await self._dbus_pick_player(bus)
+            if not chosen:
+                return None
+            res = await bus.call(
+                Message(
+                    destination=chosen,
+                    path=_MPRIS_PATH,
+                    interface=_PROPS_IFACE,
+                    member="Get",
+                    signature="ss",
+                    body=[_PLAYER_IFACE, "Metadata"],
+                )
+            )
+            meta: dict = {}
+            if res.message_type != MessageType.ERROR and res.body:
+                raw = getattr(res.body[0], "value", res.body[0])
+                if isinstance(raw, dict):
+                    meta = raw
+
+            def _unwrap(v) -> object:
+                return getattr(v, "value", v)
+
+            title = str(_unwrap(meta.get("xesam:title", "")) or "").strip()
+            raw_artist = _unwrap(meta.get("xesam:artist", ""))
+            if isinstance(raw_artist, (list, tuple)):
+                artist = ", ".join(str(_unwrap(a)).strip() for a in raw_artist if a)
+            else:
+                artist = str(raw_artist or "").strip()
+            player = chosen.removeprefix(_MPRIS_PREFIX)
+            return {
+                "title": title,
+                "artist": artist,
+                "status": status,
+                "player": player,
+            }
         finally:
             bus.disconnect()
 
@@ -166,3 +223,24 @@ class MprisMedia:
     async def stop(self) -> str:
         """Stop playback on the selected MPRIS2 player."""
         return await self._act("stop")
+
+    async def now_playing(self) -> dict[str, str] | None:
+        """Return metadata for the active MPRIS2 player, or `None` if nothing is running."""
+        if self._prefer_dbus:
+            try:
+                return await self._dbus_now_playing()
+            except Exception as exc:  # noqa: BLE001
+                log.debug(
+                    "MPRIS D-Bus metadata failed (%r); falling back to playerctl", exc
+                )
+
+        rc, out, _err = await self.runner(
+            "playerctl", "metadata", "--format", "{{status}}\t{{artist}}\t{{title}}"
+        )
+        if rc != 0 or not out.strip():
+            return None
+        parts = out.strip().split("\t")
+        status = parts[0].strip() if len(parts) > 0 else ""
+        artist = parts[1].strip() if len(parts) > 1 else ""
+        title = parts[2].strip() if len(parts) > 2 else ""
+        return {"title": title, "artist": artist, "status": status, "player": "player"}

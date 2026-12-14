@@ -149,7 +149,7 @@ class LangChainBackend(AgentBackend):
         llm: BaseChatModel | None = None,
         clock=None,
         sessions: SessionIds | None = None,
-        max_session_tokens: int = MAX_SESSION_TOKENS,
+        max_session_tokens: int | None = None,
     ):
         """Initialise the LangChain agent graph, middleware stack, and session guards.
 
@@ -157,18 +157,23 @@ class LangChainBackend(AgentBackend):
         deterministic date headers in tests and evals.
 
         Args:
-            cfg: Root configuration providing `cfg.llm` settings.
+            cfg: Root configuration providing `cfg.llm` and `cfg.session` settings.
             tools: `Dispatcher`-wrapped LangChain tools (excluding `ask_user`,
-                which is appended automatically).
+                which is prepended automatically).
             checkpointer: Async LangGraph checkpointer (e.g. `AsyncSqliteSaver`).
             llm: Optional pre-built `BaseChatModel` (used by tests/evals).
             sessions: Optional `SessionIds` manager for size-guard rollovers.
             max_session_tokens: Approximate token ceiling (`chars // 4`) above
-                which a new session thread is started.
+                which a new session thread is started; defaults to
+                `cfg.session.max_session_tokens` (fallback `MAX_SESSION_TOKENS`).
         """
         self.cfg, self.checkpointer, self.clock = cfg, checkpointer, clock
         self.sessions = sessions
-        self.max_session_tokens = max_session_tokens
+        self.max_session_tokens = (
+            max_session_tokens
+            if max_session_tokens is not None
+            else getattr(cfg.session, "max_session_tokens", MAX_SESSION_TOKENS)
+        )
         self._turns: dict[str, Turn] = {}
         middleware: list[AgentMiddleware[Any, Any]] = [
             ToolErrorMiddleware(),

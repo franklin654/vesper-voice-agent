@@ -17,16 +17,20 @@ def test_systemd_units_parse_and_have_required_directives():
         parser = configparser.ConfigParser(interpolation=None)
         parser.read(path, encoding="utf-8")
         assert parser["Service"]["Restart"] == "on-failure"
-        assert parser["Install"]["WantedBy"] == "default.target"
 
     vesperd = configparser.ConfigParser(interpolation=None)
     vesperd.read(SYSTEMD_DIR / "vesperd.service", encoding="utf-8")
+    assert vesperd["Unit"]["PartOf"] == "graphical-session.target"
+    assert vesperd["Install"]["WantedBy"] == "graphical-session.target"
+    assert "graphical-session.target" in vesperd["Unit"]["After"]
+    assert "pipewire-pulse.service" in vesperd["Unit"]["After"]
     assert "llama-server.service" in vesperd["Unit"]["Wants"]
     assert "vesper.daemon" in vesperd["Service"]["ExecStart"]
     assert "PYTHONUNBUFFERED=1" in vesperd["Service"]["Environment"]
 
     llama = configparser.ConfigParser(interpolation=None)
     llama.read(SYSTEMD_DIR / "llama-server.service", encoding="utf-8")
+    assert llama["Install"]["WantedBy"] == "default.target"
     exec_start = llama["Service"]["ExecStart"]
     assert "%h/.local/share/vesper/bin/llama-server" in exec_start
     assert "--jinja" in exec_start

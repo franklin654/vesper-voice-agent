@@ -2,8 +2,9 @@
 # Adjust WorkingDirectory and ExecStart if the repository lives elsewhere.
 [Unit]
 Description=Vesper voice assistant daemon
+PartOf=graphical-session.target
 Wants=llama-server.service
-After=llama-server.service pipewire.service
+After=graphical-session.target llama-server.service pipewire-pulse.service
 
 [Service]
 WorkingDirectory=%h/Projects/jarvis
@@ -13,4 +14,4 @@ RestartSec=2
 Environment=PYTHONUNBUFFERED=1
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target

@@ -115,6 +115,8 @@ def _make_fake_runner(commands: list[list[str]], effects: list[str]):
             return 0, "Volume: 0.45\n", ""
         if argv[:2] == ("brightnessctl", "-m"):
             return 0, "amdgpu_bl2,backlight,128,50%,255\n", ""
+        if argv[:2] == ("playerctl", "metadata"):
+            return 0, "Playing\tDaft Punk\tAround the World\n", ""
         if argv and argv[0] == "systemd-run" and "--" in argv:
             idx = argv.index("--")
             launched = argv[idx + 1 :]

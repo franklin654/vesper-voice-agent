@@ -482,3 +482,198 @@ async def test_hybrid_stt_suppresses_unk_local_partials():
     assert res == SttResult("open pan pdf", "final", source="offline")
     assert seen_partials == ["open"]
     assert all("[unk]" not in p for p in seen_partials)
+
+
+async def test_tui_streams_tokens_and_prints_prompt_closed_outcome(tmp_path):
+    from textual.widgets import RichLog, Static
+
+    from vesper.clients.tui import VesperTui
+
+    app = VesperTui(cfg=Config(state_dir=tmp_path), connect_on_mount=False)
+    async with app.run_test():
+        stream = app.query_one("#stream", Static)
+        log = app.query_one("#log", RichLog)
+        assert stream.display is False
+
+        app._show({"type": "token", "seq": 1, "data": {"text": "Hello "}})
+        app._show({"type": "token", "seq": 2, "data": {"text": "world!"}})
+        assert stream.display is True
+        assert app._stream_buf == "Hello world!"
+
+        # Answer clears live stream buffer and hides #stream
+        app._show({"type": "answer", "seq": 3, "data": {"text": "Hello world!"}})
+        assert stream.display is False
+        assert app._stream_buf == ""
+
+        # Mid-stream cancel / IDLE also clears #stream
+        app._show({"type": "token", "seq": 4, "data": {"text": "Partial..."}})
+        assert stream.display is True
+        app._show(
+            {"type": "state_changed", "seq": 5, "data": {"state": "IDLE", "reason": ""}}
+        )
+        assert stream.display is False
+        assert app._stream_buf == ""
+
+        # prompt_closed uses `outcome` rather than `reason`
+        app._show(
+            {
+                "type": "prompt_closed",
+                "seq": 6,
+                "data": {"prompt_id": "p1", "outcome": "confirmed"},
+            }
+        )
+        rendered = "\n".join(line.text for line in log.lines)
+        assert "prompt closed (confirmed)" in rendered
+
+
+async def test_langchain_backend_uses_cfg_max_session_tokens(tmp_path):
+    import aiosqlite
+    from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
+    from vesper.agent.langchain_backend import LangChainBackend
+    from vesper.config import SessionConfig
+    from vesper.eval.scripted import ScriptedModel
+
+    cfg = Config(
+        state_dir=tmp_path,
+        session=SessionConfig(max_session_tokens=48_000),
+    )
+    conn = await aiosqlite.connect(tmp_path / "ckpt.db")
+    try:
+        saver = AsyncSqliteSaver(conn)
+        await saver.setup()
+        backend = LangChainBackend(cfg, [], saver, llm=ScriptedModel(script=["say:hi"]))
+        assert backend.max_session_tokens == 48_000
+    finally:
+        await conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Live-test bug fixes: multi-reminder _pick_job, media.now_playing, +x data files
+# ---------------------------------------------------------------------------
+
+
+async def test_reminder_cancel_multiple_jobs_selects_and_cancels_chosen(tmp_path):
+    from datetime import UTC, datetime, timedelta
+
+    from vesper.db import Db
+    from vesper.handlers.audit import AuditLog
+    from vesper.handlers.ctx import Turn
+    from vesper.handlers.dispatcher import Dispatcher
+    from vesper.handlers.registry import Registry
+    from vesper.handlers.reminders import register_reminder_handlers
+    from vesper.handlers.undo import UndoLog
+    from vesper.sched.prefs import Prefs
+    from vesper.sched.runner import JobRunner
+    from vesper.sched.store import JobStore
+
+    db = Db(tmp_path / "vesper.db")
+    await db.open()
+    try:
+        bus = EventBus()
+        state = StateMachine(bus)
+        state.set(State.THINKING, "t1")
+
+        async def _pick_two(_turn_id: str, *, timeout_s: float | None = None) -> str:
+            return "2"
+
+        prompts = Prompts(bus, state, listen_reply=_pick_two)
+        t0 = datetime(2026, 12, 15, 9, 0, 0, tzinfo=UTC)
+        prefs = Prefs(db, clock=lambda: t0)
+        jstore = JobStore(db, clock=lambda: t0)
+
+        async def _noop(_job, _late):
+            return None
+
+        jrunner = JobRunner(jstore, bus, notifier=_noop)
+        j1, _ = await jstore.create(
+            due_at=t0 + timedelta(minutes=10), tz="Asia/Kolkata", text="stretch"
+        )
+        j2, _ = await jstore.create(
+            due_at=t0 + timedelta(minutes=20), tz="Asia/Kolkata", text="call Ravi"
+        )
+
+        reg = Registry()
+        register_reminder_handlers(reg, prefs, jstore, jrunner)
+        disp = Dispatcher(reg, prompts, bus, AuditLog(db), UndoLog(db))
+
+        res = await disp.call("reminder.cancel", {}, Turn(id="t1", session_id="s1"))
+        assert res.ok
+        assert "call Ravi" in res.summary
+        remaining = await jstore.list_active()
+        assert [j.id for j in remaining] == [j1.id]
+        assert j2.id not in [j.id for j in remaining]
+    finally:
+        await db.close()
+
+
+async def test_media_now_playing_formats_playing_paused_and_idle():
+    from vesper.backends.kde.media import MprisMedia
+
+    responses = [
+        (0, "Playing\tDaft Punk\tInstant Crush\n", ""),
+        (0, "Paused\t\tPodcast Episode 4\n", ""),
+        (1, "", "No players found"),
+    ]
+
+    async def _fake_runner(*_argv: str, **_kw):
+        return responses.pop(0)
+
+    media = MprisMedia(runner=_fake_runner, prefer_dbus=False)
+    r1 = await media.now_playing()
+    assert r1 == {
+        "title": "Instant Crush",
+        "artist": "Daft Punk",
+        "status": "Playing",
+        "player": "player",
+    }
+    r2 = await media.now_playing()
+    assert (
+        r2 is not None
+        and r2["status"] == "Paused"
+        and r2["title"] == "Podcast Episode 4"
+    )
+    r3 = await media.now_playing()
+    assert r3 is None
+
+
+def test_is_executable_or_launcher_allows_ntfs_chmod_docs_blocks_elf_and_shebang(
+    tmp_path,
+):
+    from vesper.handlers.files import _is_executable_or_launcher
+
+    # Plain .txt restored from NTFS/backup with 0755 -> allowed
+    plain_txt = tmp_path / "Laptop_Recommendation_list.txt"
+    plain_txt.write_text("ThinkPad X1\n", encoding="utf-8")
+    plain_txt.chmod(0o755)
+    assert _is_executable_or_launcher(plain_txt) is False
+
+    # Plain .pdf with 0755 -> allowed
+    plain_pdf = tmp_path / "report.pdf"
+    plain_pdf.write_bytes(b"%PDF-1.7\n...")
+    plain_pdf.chmod(0o755)
+    assert _is_executable_or_launcher(plain_pdf) is False
+
+    # Disguised shebang script with .txt + 0755 -> BLOCKED
+    shebang_txt = tmp_path / "sneaky.txt"
+    shebang_txt.write_text("#!/bin/sh\nrm -rf /\n", encoding="utf-8")
+    shebang_txt.chmod(0o755)
+    assert _is_executable_or_launcher(shebang_txt) is True
+
+    # Disguised ELF binary with .txt + 0755 -> BLOCKED
+    elf_txt = tmp_path / "binary.txt"
+    elf_txt.write_bytes(b"\x7fELF\x02\x01\x01\x00")
+    elf_txt.chmod(0o755)
+    assert _is_executable_or_launcher(elf_txt) is True
+
+    # .sh always blocked even without +x
+    script_sh = tmp_path / "install.sh"
+    script_sh.write_text("echo hi\n", encoding="utf-8")
+    script_sh.chmod(0o644)
+    assert _is_executable_or_launcher(script_sh) is True
+
+    # Extensionless +x file -> BLOCKED
+    raw_bin = tmp_path / "mybin"
+    raw_bin.write_text("plain bytes", encoding="utf-8")
+    raw_bin.chmod(0o755)
+    assert _is_executable_or_launcher(raw_bin) is True

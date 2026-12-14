@@ -62,17 +62,20 @@ class VesperTui(App):
         self.state_name = "IDLE"
         self.ws: Any = None
         self._warned_protocol = False
+        self._stream_buf = ""
 
     def compose(self) -> ComposeResult:
-        """Build the header, state bar, scrollable event log, input box, and footer."""
+        """Build the header, state bar, scrollable event log, live stream line, input box, and footer."""
         yield Header()
         yield Static("state: connecting...", id="state")
         yield RichLog(id="log", wrap=True, markup=False)
+        yield Static("", id="stream")
         yield Input(placeholder="Type a command, or say 'hey vesper'", id="input")
         yield Footer()
 
     async def on_mount(self) -> None:
         """Start the background WebSocket reconnect worker if `connect_on_mount` is `True`."""
+        self.query_one("#stream", Static).display = False
         if self.connect_on_mount:
             self.run_worker(self._connect(), exclusive=True)
 
@@ -100,6 +103,13 @@ class VesperTui(App):
             self.ws = None
             await asyncio.sleep(1.5)
 
+    def _clear_stream(self) -> None:
+        if self._stream_buf:
+            self._stream_buf = ""
+        stream = self.query_one("#stream", Static)
+        stream.update("")
+        stream.display = False
+
     def _show(self, ev: dict[str, Any]) -> None:
         self.last_seq = ev.get("seq", self.last_seq)
         t, d = ev["type"], ev["data"]
@@ -113,6 +123,15 @@ class VesperTui(App):
         if t == "state_changed":
             self.state_name = d["state"]
             self.query_one("#state", Static).update(f"state: {d['state']}")
+            if d["state"] in ("IDLE", "LISTENING"):
+                self._clear_stream()
+        elif t == "token":
+            chunk = str(d.get("text", ""))
+            if chunk:
+                self._stream_buf += chunk
+                stream = self.query_one("#stream", Static)
+                stream.update(f"vesper: {self._stream_buf}")
+                stream.display = True
         elif t == "wake_detected":
             log.write(f"[wake: {d.get('source', 'wake')}]")
         elif t == "transcript_final":
@@ -122,8 +141,10 @@ class VesperTui(App):
                 f"  [route tier={d.get('tier')} intent={d.get('intent')} conf={d.get('confidence')}]"
             )
         elif t == "answer":
+            self._clear_stream()
             log.write(f"vesper: {d['text']}")
         elif t == "ask_user":
+            self._clear_stream()
             log.write(f"vesper asks: {d['question']}")
         elif t == "confirm_request":
             log.write(f"confirm ({d.get('risk', '')}): {d['text']} [yes/no]")
@@ -140,7 +161,8 @@ class VesperTui(App):
             )
             log.write(f"done:   {d['summary']}{undo_note}")
         elif t == "prompt_closed":
-            log.write(f"prompt closed ({d.get('reason', 'done')})")
+            outcome = d.get("outcome") or d.get("reason") or "done"
+            log.write(f"prompt closed ({outcome})")
         elif t == "reminder_fired":
             late = " (late)" if d.get("late") else ""
             log.write(f"REMINDER{late}: {d['text']}")
@@ -151,6 +173,7 @@ class VesperTui(App):
                 f"  <- {d['tool']} ok={d.get('ok')} {d.get('result_summary', '')}"
             )
         elif t == "error":
+            self._clear_stream()
             log.write(f"! {d['code']}: {d.get('message', '')}")
         elif t == "health" and d.get("component") == "stt":
             if d.get("status") == "degraded":

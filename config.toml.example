@@ -81,6 +81,7 @@ idle_s = 600.0
 command_idle_s = 20.0
 command_max_s = 600.0
 conversation_idle_s = 8.0
+max_session_tokens = 90000              # rollover ceiling (~70% of llama-server -c; e.g. 48000 for -c 65536)
 
 [prompts]
 confirm_s = 15.0

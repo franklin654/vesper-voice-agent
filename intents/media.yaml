@@ -65,6 +65,18 @@
     - "shut off [the] music"
   semantic: true
 
+- id: media.now_playing
+  handler: media.now_playing
+  risk: safe
+  examples:
+    - "what's playing"
+    - "what is playing"
+    - "what's playing right now"
+    - "what is playing right now"
+    - "what song is playing"
+    - "now playing"
+  semantic: true
+
 - id: media.play_file
   handler: media.play_file
   risk: safe

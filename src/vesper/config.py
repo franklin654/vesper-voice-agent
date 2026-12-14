@@ -184,12 +184,13 @@ class RouterConfig(BaseModel):
 
 
 class SessionConfig(BaseModel):
-    """Idle and safety-cap timeouts for conversation and command sessions, in seconds."""
+    """Idle, safety-cap, and context-rollover settings for conversation and command sessions."""
 
     idle_s: float = 600.0
     command_idle_s: float = 20.0
     command_max_s: float = 600.0  # 10-minute safety cap for command session
     conversation_idle_s: float = 8.0  # follow-up window when features.conversation=true
+    max_session_tokens: int = 50_000  # approximate rollover ceiling (~70% of -c)
 
 
 class PromptsConfig(BaseModel):

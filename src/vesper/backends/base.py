@@ -119,6 +119,10 @@ class MediaController(Protocol):
         """Stop playback."""
         ...
 
+    async def now_playing(self) -> dict[str, str] | None:
+        """Return metadata (`title`, `artist`, `status`, `player`) for the active player, or `None`."""
+        ...
+
 
 class BrightnessControl(Protocol):
     """Protocol for reading and adjusting internal display backlight brightness (`1`–`100`%)."""

@@ -99,6 +99,17 @@
     answer_contains: ["Paused"]
     final_state: IDLE
 
+- id: route-media-now-playing-01
+  category: system
+  tags: [router]
+  input: {text: "what's playing right now"}
+  expect:
+    route: exact
+    intent: media.now_playing
+    llm_calls: 0
+    answer_contains: ["Around the World", "Daft Punk"]
+    final_state: IDLE
+
 - id: route-open-app-01
   category: system
   tags: [router]

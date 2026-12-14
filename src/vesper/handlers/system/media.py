@@ -90,6 +90,37 @@ def register_media_handlers(
         await backends.media.stop()
         return Result(ok=True, summary="Stopped playback.")
 
+    async def media_now_playing(ctx: HandlerContext) -> Result:
+        """Report the currently playing media track and artist."""
+        assert backends.media is not None
+        info = await backends.media.now_playing()
+        if not info:
+            return Result(
+                ok=True,
+                data={"playing": False},
+                summary="Nothing is playing right now.",
+            )
+        title = info.get("title", "").strip()
+        artist = info.get("artist", "").strip()
+        status = info.get("status", "").strip()
+        player = info.get("player", "").strip()
+        if not title and status.lower() == "stopped":
+            return Result(
+                ok=True,
+                data={"playing": False, **info},
+                summary="Nothing is playing right now.",
+            )
+        prefix = "Paused" if status.lower() == "paused" else "Now playing"
+        if title and artist:
+            summary = f"{prefix}: {title} by {artist}."
+        elif title:
+            summary = f"{prefix}: {title}."
+        elif player:
+            summary = f"{prefix} on {player}."
+        else:
+            summary = "Nothing is playing right now."
+        return Result(ok=True, data={"playing": True, **info}, summary=summary)
+
     async def media_play_file(ctx: HandlerContext, file_id: str) -> Result:
         """Play a local music track or video file by its entity ID."""
         assert backends.apps is not None
@@ -124,6 +155,16 @@ def register_media_handlers(
         registry.register(
             Handler(id=hid, risk="safe", read_only=False, needs=("media",), run=fn)
         )
+
+    registry.register(
+        Handler(
+            id="media.now_playing",
+            risk="safe",
+            read_only=True,
+            needs=("media",),
+            run=media_now_playing,
+        )
+    )
 
     registry.register(
         Handler(

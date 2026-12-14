@@ -127,17 +127,73 @@ def cleanup_partial_files(roots: Sequence[str | os.PathLike[str]]) -> int:
     return removed
 
 
+_SAFE_DATA_EXTS = frozenset(
+    {
+        ".txt",
+        ".md",
+        ".rst",
+        ".pdf",
+        ".csv",
+        ".tsv",
+        ".json",
+        ".yaml",
+        ".yml",
+        ".xml",
+        ".rtf",
+        ".doc",
+        ".docx",
+        ".xls",
+        ".xlsx",
+        ".ppt",
+        ".pptx",
+        ".odt",
+        ".ods",
+        ".odp",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".webp",
+        ".gif",
+        ".bmp",
+        ".svg",
+        ".mp3",
+        ".flac",
+        ".ogg",
+        ".wav",
+        ".m4a",
+        ".opus",
+        ".mp4",
+        ".mkv",
+        ".webm",
+        ".avi",
+        ".mov",
+    }
+)
+
+
 def _is_executable_or_launcher(path: Path) -> bool:
-    if path.suffix.lower() in EXECUTABLE_EXTS:
+    ext = path.suffix.lower()
+    if ext in EXECUTABLE_EXTS:
         return True
     try:
         st = os.lstat(path)
     except OSError:
         return False
-    return bool(
+    if not (
         stat.S_ISREG(st.st_mode)
         and (st.st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH))
-    )
+    ):
+        return False
+    # Always block ELF binaries and shebang scripts regardless of extension.
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(4)
+    except OSError:
+        return True
+    if head.startswith((b"\x7fELF", b"#!")):
+        return True
+    # Allow plain documents/media that inherited +x bits from NTFS/exFAT/backup drives.
+    return ext not in _SAFE_DATA_EXTS
 
 
 def _validate_new_name(new_name: str, deny_names: Sequence[str]) -> str | None:

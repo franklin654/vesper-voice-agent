@@ -137,7 +137,7 @@ async def _pick_job(
         }
         for i, j in enumerate(jobs[:8], 1)
     ]
-    picked = await ctx.select(options, prompt_text)
+    picked = await ctx.select(prompt_text, options)
     if picked is None:
         return None
     pid = picked.get("value", picked.get("id")) if isinstance(picked, dict) else picked
