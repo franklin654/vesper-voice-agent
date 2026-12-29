@@ -32,8 +32,7 @@ References:
 from dataclasses import replace
 from typing import Any
 
-from .base import Geometry, Win, WindowNotFoundError
-from .kde.windows import normalize_tile_side
+from .base import Geometry, Win, WindowNotFoundError, normalize_tile_side
 
 _TILE_GEOMS: dict[str, Geometry] = {
     "left": Geometry(0, 0, 960, 1080),

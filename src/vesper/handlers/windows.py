@@ -51,8 +51,14 @@ from typing import Any
 from pydantic import BaseModel, Field
 from rapidfuzz import fuzz
 
-from ..backends.base import Backends, Geometry, Win, WindowManager, WindowNotFoundError
-from ..backends.kde.windows import normalize_tile_side
+from ..backends.base import (
+    Backends,
+    Geometry,
+    Win,
+    WindowManager,
+    WindowNotFoundError,
+    normalize_tile_side,
+)
 from ..router.slots import (
     Ambiguous,
     Resolved,
@@ -91,6 +97,13 @@ _FRIENDLY_APP_NAMES: dict[str, str] = {
     "dolphin": "Dolphin",
     "org.kde.kate": "Kate",
     "kate": "Kate",
+    "org.gnome.terminal": "Terminal",
+    "gnome-terminal": "Terminal",
+    "org.gnome.console": "Console",
+    "org.gnome.nautilus": "Files",
+    "nautilus": "Files",
+    "org.gnome.texteditor": "Text Editor",
+    "org.gnome.gedit": "gedit",
     "code": "VS Code",
     "code_code": "VS Code",
     "chromium": "Chromium",
@@ -110,6 +123,9 @@ _CATEGORY_ALIASES: dict[str, tuple[str, ...]] = {
         "ghostty",
         "foot",
         "gnome-terminal",
+        "org.gnome.terminal",
+        "org.gnome.console",
+        "kgx",
         "terminator",
         "xterm",
     ),
@@ -122,9 +138,23 @@ _CATEGORY_ALIASES: dict[str, tuple[str, ...]] = {
         "brave-browser",
         "zen",
     ),
-    "files": ("dolphin", "org.kde.dolphin", "nautilus", "thunar"),
-    "file manager": ("dolphin", "org.kde.dolphin", "nautilus", "thunar"),
-    "editor": ("code", "code_code", "kate", "org.kde.kate"),
+    "files": ("dolphin", "org.kde.dolphin", "nautilus", "org.gnome.nautilus", "thunar"),
+    "file manager": (
+        "dolphin",
+        "org.kde.dolphin",
+        "nautilus",
+        "org.gnome.nautilus",
+        "thunar",
+    ),
+    "editor": (
+        "code",
+        "code_code",
+        "kate",
+        "org.kde.kate",
+        "org.gnome.texteditor",
+        "gedit",
+        "org.gnome.gedit",
+    ),
     "vscode": ("code", "code_code"),
     "vs code": ("code", "code_code"),
     "visual studio code": ("code", "code_code"),

@@ -6,8 +6,9 @@ Layer:
     `Backends` bundle.
 
 Boundaries:
-    - Imports concrete desktop packages lazily (`from .kde import ...`) so
-      non-KDE environments never pull in KDE adapters unnecessarily.
+    - Imports concrete desktop packages lazily (`from .kde import ...`,
+      `from .gnome import ...`) so non-active environments never pull in
+      unrelated desktop adapters.
 
 Feature flags:
     - Respects `cfg.desktop.override`.
@@ -16,14 +17,16 @@ Concurrency:
     - Called synchronously once during daemon or eval start-up.
 
 Invariants:
-    - Only `"kde"` (including `"plasma"`) returns populated adapters; any
-      other desktop returns `Backends(desktop=...)` with all adapters `None`.
+    - `"kde"` (including `"plasma"`) and `"gnome"` return populated adapters;
+      any other desktop returns `Backends(desktop=...)` with all adapters
+      `None`.
 
 Failure modes:
     - None; unknown desktops degrade gracefully via `Registry.apply_backend()`.
 
 Side effects:
-    - Reads `XDG_CURRENT_DESKTOP` and, on KDE, probes `/sys/class/backlight`.
+    - Reads `XDG_CURRENT_DESKTOP` and, on KDE or GNOME, probes
+      `/sys/class/backlight` and `PATH`.
 
 References:
     - Phase 2 Guide v2.0.6 (§5.1).
@@ -71,12 +74,18 @@ def select_backend(
     has_backlight: bool | None = None,
     windows: WindowManager | None = None,
 ) -> tuple[str | None, Backends]:
-    """Return `(desktop_name, Backends)`. Only KDE is built; unknown/other returns empty Backends."""
+    """Return `(desktop_name, Backends)` for KDE or GNOME; other desktops return empty `Backends`."""
     desktop = detect_desktop(override=override, env_desktop=env_desktop)
     if desktop == "kde":
         from .kde import build_kde_backends
 
         return desktop, build_kde_backends(
+            runner=runner, has_backlight=has_backlight, windows=windows
+        )
+    if desktop == "gnome":
+        from .gnome import build_gnome_backends
+
+        return desktop, build_gnome_backends(
             runner=runner, has_backlight=has_backlight, windows=windows
         )
     return desktop, Backends(desktop=desktop)

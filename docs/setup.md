@@ -1,19 +1,20 @@
 # Vesper — Machine Setup Guide
 
-Setup instructions for running Vesper (`vesperd` + `llama-server`) on **Kubuntu 26.04 (KDE Plasma / Wayland)** and **Garuda / Arch Linux**.
+Setup instructions for running Vesper (`vesperd` + `llama-server`) on **Kubuntu 26.04 (KDE Plasma / Wayland)**, **Ubuntu 24.04+ (GNOME / Wayland)**, and **Garuda / Arch Linux**.
 
-Confirm you are running KDE Plasma on Wayland first:
+Confirm your Wayland desktop session first:
 
 ```bash
 echo "$XDG_SESSION_TYPE" "$XDG_CURRENT_DESKTOP"
-# Expected: wayland KDE
+# Expected on KDE:   wayland KDE
+# Expected on GNOME: wayland ubuntu:GNOME  (or wayland GNOME)
 ```
 
 ---
 
 ## 1. System Packages
 
-### Kubuntu / Ubuntu 26.04
+### Kubuntu / Ubuntu 26.04 (KDE Plasma)
 
 ```bash
 # Core Phase 1 & dev tools
@@ -23,6 +24,21 @@ sudo apt install -y git ffmpeg sox stress-ng pipewire-audio xdg-desktop-portal-k
 # Phase 2 computer-control tools (verify names as needed)
 sudo apt install -y wireplumber playerctl wl-clipboard libnotify-bin plocate fd-find brightnessctl network-manager bluez kde-spectacle
 ```
+
+### Ubuntu 24.04+ / 26.04 (GNOME)
+
+```bash
+# Core Phase 1 & dev tools
+sudo apt update
+sudo apt install -y git ffmpeg sox stress-ng pipewire-audio xdg-desktop-portal-gnome
+
+# Phase 2 computer-control tools
+sudo apt install -y wireplumber playerctl wl-clipboard libnotify-bin plocate fd-find brightnessctl network-manager bluez gnome-screenshot
+```
+
+> **GNOME Wayland notes:**
+> - **Screenshots:** On GNOME 42+ Wayland, `org.gnome.Shell.Screenshot` returns `AccessDenied` for unprivileged D-Bus clients and `gnome-screenshot` is not pre-installed on Ubuntu 24.04+. Install `gnome-screenshot` (above) or grant the one-time XDG Screenshot portal consent when Vesper falls back to `org.freedesktop.portal.Screenshot`.
+> - **Window management:** Stock GNOME Wayland disables `org.gnome.Shell.Eval`. Install and enable the [**Window Calls**](https://extensions.gnome.org/extension/4724/window-calls/) GNOME Shell extension (`window-calls@domandoman.xyz`, exposing `org.gnome.Shell.Extensions.Windows`) for Wayland window listing, focusing, closing, tiling, and workspace moves without unsafe mode.
 
 Install [`uv`](https://docs.astral.sh/uv/getting-started/installation/) if not already in `PATH`:
 
@@ -80,7 +96,7 @@ uv run vesperctl setup --from-local /path/to/llama-server
 
 ## 5. Secrets (System Keyring)
 
-Store your Sarvam API key in the system keyring (KWallet on KDE Plasma) under service `"vesper"`:
+Store your Sarvam API key in the system keyring (KWallet on KDE Plasma, `gnome-keyring` / Seahorse on GNOME) under service `"vesper"`:
 
 ```bash
 uv run vesperctl secret set sarvam

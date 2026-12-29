@@ -216,6 +216,32 @@ class WindowNotFoundError(LookupError):
     """Raised when a window ID no longer exists in the window manager."""
 
 
+TILE_SIDES: frozenset[str] = frozenset(
+    {
+        "left",
+        "right",
+        "top",
+        "bottom",
+        "top-left",
+        "top-right",
+        "bottom-left",
+        "bottom-right",
+    }
+)
+
+
+def normalize_tile_side(side: str) -> str:
+    """Normalise spoken or hyphenated tile side names (e.g. `'top left'` -> `'top-left'`).
+
+    Raises:
+        ValueError: If `side` does not resolve to one of the 8 supported `TILE_SIDES`.
+    """
+    key = "-".join(side.strip().lower().replace("_", " ").split())
+    if key not in TILE_SIDES:
+        raise ValueError(f"Unsupported tile side: {side!r}")
+    return key
+
+
 class WindowManager(Protocol):
     """Protocol for listing, focusing, tiling, moving, and closing desktop windows.
 

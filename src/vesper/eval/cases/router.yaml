@@ -140,12 +140,25 @@
   tags: [router]
   input: {text: "volume up"}
   context:
-    desktop: "ubuntu:GNOME"
+    desktop: "sway"
   expect:
     route: exact
     intent: volume.up
     llm_calls: 0
     answer_contains: ["isn't supported on this desktop"]
+    final_state: IDLE
+
+- id: route-gnome-desktop-01
+  category: system
+  tags: [router]
+  input: {text: "volume up"}
+  context:
+    desktop: "ubuntu:GNOME"
+  expect:
+    route: exact
+    intent: volume.up
+    llm_calls: 0
+    answer_contains: ["50 percent"]
     final_state: IDLE
 
 # Step 6 window-management routing cases

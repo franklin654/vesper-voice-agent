@@ -53,7 +53,7 @@ from dbus_fast.aio import MessageBus
 from dbus_fast.constants import RequestNameReply
 from dbus_fast.service import ServiceInterface, method
 
-from ..base import Geometry, Win, WindowNotFoundError
+from ..base import Geometry, Win, WindowNotFoundError, normalize_tile_side
 
 log = logging.getLogger(__name__)
 
@@ -82,14 +82,6 @@ TILE_SHORTCUTS: dict[str, str] = {
     "bottom-left": "Window Quick Tile Bottom Left",
     "bottom-right": "Window Quick Tile Bottom Right",
 }
-
-
-def normalize_tile_side(side: str) -> str:
-    """Normalize spoken/hyphenated tile side names (e.g. 'top left' -> 'top-left')."""
-    key = "-".join(side.strip().lower().replace("_", " ").split())
-    if key not in TILE_SHORTCUTS:
-        raise ValueError(f"Unsupported tile side: {side!r}")
-    return key
 
 
 class _BridgeInterface(ServiceInterface):
